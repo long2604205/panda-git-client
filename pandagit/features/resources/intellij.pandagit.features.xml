@@ -1,14 +1,35 @@
 <idea-plugin visibility="internal">
   <dependencies>
     <module name="intellij.platform.projectFrame" />
+    <module name="intellij.platform.ide" />
+    <module name="intellij.platform.editor.ui" />
+    <module name="intellij.platform.ide.core" />
+    <module name="intellij.platform.ide.core.impl" />
+    <module name="intellij.platform.projectModel" />
+    <module name="intellij.platform.util.ui" />
+    <module name="intellij.platform.core.ui" />
+    <module name="intellij.platform.ide.impl" />
   </dependencies>
   <extensions defaultExtensionNs="com.intellij">
     <projectFrameCapabilitiesProvider
         implementation="com.pandagit.PandaGitProjectFrameCapabilitiesProvider" />
     <postStartupActivity implementation="com.pandagit.PandaGitInitialVfsRefreshActivity" />
     <postStartupActivity implementation="com.pandagit.PandaGitTextMateFileTypeActivity" />
+    <postStartupActivity implementation="com.pandagit.repository.PandaGitRepositoryStartupActivity" />
+    <postStartupActivity implementation="com.pandagit.repository.PandaGitDroppedToolWindowsActivity" order="last" />
+    <toolWindow id="Repository"
+                anchor="left"
+                factoryClass="com.pandagit.repository.PandaGitRepositoryToolWindowFactory" />
+    <defaultToolWindowLayout id="PandaGitToolWindowLayout"
+                             implementation="com.pandagit.repository.PandaGitToolWindowLayout"
+                             order="first, before DefaultToolWindowLayoutPlatformExtension" />
   </extensions>
   <applicationListeners>
     <listener class="com.pandagit.PandaGitMenuListener" topic="com.intellij.ide.AppLifecycleListener" />
+    <listener class="com.pandagit.PandaGitShortcutListener" topic="com.intellij.ide.AppLifecycleListener" />
   </applicationListeners>
+  <projectListeners>
+    <listener class="com.pandagit.repository.PandaGitRepositoryOrderListener"
+              topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener" />
+  </projectListeners>
 </idea-plugin>
