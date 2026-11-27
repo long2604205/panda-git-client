@@ -9,6 +9,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.util.messages.MessageBusConnection
+import com.pandagit.branch.PandaGitConsoleOnlyActivity
 import com.pandagit.branch.PandaGitLogEditorTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,6 +42,8 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
 
     // The log of a PandaGit project lives in an editor tab, because there is no log tool window to hold it.
     PandaGitLogEditorTab.install(project)
+    // The Version Control tool window keeps its console and drops the Log tab, which repeats the same history.
+    PandaGitConsoleOnlyActivity.install(project)
 
     val connection = project.messageBus.connect(project)
     withContext(Dispatchers.EDT) {
