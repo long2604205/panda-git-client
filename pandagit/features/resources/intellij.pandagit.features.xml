@@ -9,6 +9,14 @@
     <module name="intellij.platform.util.ui" />
     <module name="intellij.platform.core.ui" />
     <module name="intellij.platform.ide.impl" />
+    <module name="intellij.vcs.git.backend" />
+    <module name="intellij.vcs.git.shared" />
+    <module name="intellij.platform.vcs" />
+    <module name="intellij.platform.vcs.dvcs" />
+    <module name="intellij.platform.vcs.dvcs.impl" />
+    <module name="intellij.platform.vcs.log" />
+    <module name="intellij.platform.vcs.log.impl" />
+    <module name="intellij.platform.analysis" />
   </dependencies>
   <extensions defaultExtensionNs="com.intellij">
     <projectFrameCapabilitiesProvider
@@ -20,9 +28,16 @@
     <toolWindow id="Repository"
                 anchor="left"
                 factoryClass="com.pandagit.repository.PandaGitRepositoryToolWindowFactory" />
+    <toolWindow id="Branch"
+                anchor="left"
+                secondary="true"
+                factoryClass="com.pandagit.branch.PandaGitBranchToolWindowFactory" />
     <defaultToolWindowLayout id="PandaGitToolWindowLayout"
                              implementation="com.pandagit.repository.PandaGitToolWindowLayout"
                              order="first, before DefaultToolWindowLayoutPlatformExtension" />
+    <virtualFilePreCloseCheck implementation="com.pandagit.branch.PandaGitLogTabCloseGuard" />
+    <editorTabTitleProvider implementation="com.pandagit.branch.PandaGitLogTabTitleProvider" order="first" />
+    <fileIconProvider implementation="com.pandagit.branch.PandaGitLogFileIconProvider" order="first" />
   </extensions>
   <applicationListeners>
     <listener class="com.pandagit.PandaGitMenuListener" topic="com.intellij.ide.AppLifecycleListener" />

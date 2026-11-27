@@ -20,6 +20,9 @@ internal const val PROJECT_TOOL_WINDOW_ID: String = "Project"
 /** The id of the Version Control tool window that PandaGit shows on the bottom stripe. */
 internal const val VERSION_CONTROL_TOOL_WINDOW_ID: String = "Version Control"
 
+/** The id of the Branch tool window that PandaGit shows on the lower half of the left stripe. */
+internal const val BRANCH_TOOL_WINDOW_ID: String = "Branch"
+
 /** The property that records a project whose stripe already holds the Repository tab above Project. */
 private const val PLACED_KEY: String = "pandagit.repository.placed"
 
@@ -39,6 +42,12 @@ internal class PandaGitToolWindowLayout : DefaultToolWindowLayoutExtension {
     builder.removeAll { it.id in DROPPED_TOOL_WINDOW_IDS }
     builder.left.addOrUpdate(REPOSITORY_TOOL_WINDOW_ID) {
       weight = 0.25f
+      seedIntoExistingLayout()
+    }
+    // A tool window without an entry in the layout lands under the stripe's More button instead of the stripe itself.
+    builder.left.addOrUpdate(BRANCH_TOOL_WINDOW_ID) {
+      weight = 0.25f
+      isSplit = true
       seedIntoExistingLayout()
     }
     builder.bottom.addOrUpdate(VERSION_CONTROL_TOOL_WINDOW_ID) {
