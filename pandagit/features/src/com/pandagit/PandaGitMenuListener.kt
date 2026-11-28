@@ -5,14 +5,18 @@ import com.intellij.ide.AppLifecycleListener
 import com.intellij.ide.GeneralSettings
 import com.intellij.ide.ui.MainMenuDisplayMode
 import com.intellij.ide.ui.UISettings
+import com.intellij.ide.ui.customization.ActionUrl
 import com.intellij.ide.ui.customization.CustomActionsSchema
+import com.intellij.ide.ui.customization.CustomisedActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionStubBase
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.EmptyAction
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.keymap.impl.ui.ActionsTreeUtil
 import com.intellij.openapi.updateSettings.impl.UpdateSettings
-import com.intellij.openapi.util.registry.Registry
+import com.intellij.util.Alarm
 
 /**
  * Removes the IDE menus and toolbar entries that a Git client does not need.
@@ -28,7 +32,10 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     val actionManager = ActionManager.getInstance()
     removeMainMenuGroups(actionManager)
     hideBarActions(actionManager)
+    hideToolbarButtons(actionManager)
     hideMenuItemActions(actionManager)
+    logToolbarGroups(actionManager)
+    refreshBarsAfterStartup()
     pinOpenProjectToThisWindow()
     removeFindInFiles(actionManager)
     turnOffProjectGradient()
@@ -49,19 +56,117 @@ internal class PandaGitMenuListener : AppLifecycleListener {
    * menus and removing each match covers both forms.
    */
   private fun hideMenuItemActions(actionManager: ActionManager) {
-    var removed = false
-    for (menuId in PRUNED_MENU_IDS) {
-      val menu = actionManager.getAction(menuId) as? ActionGroup ?: continue
-      removed = pruneGroup(menu, actionManager, HIDDEN_MENU_ACTION_IDS) || removed
+    pruneAll(actionManager, HIDDEN_MENU_ACTION_IDS, PRUNED_MENU_IDS, HIDDEN_MENU_PARENT_GROUP_IDS)
+  }
+
+  /**
+   * Makes the bars read their groups again once the window is up, and logs the result.
+   *
+   * The record that hides a toolbar button is written at frame creation, before the toolbar of the window is built, so
+   * the first build already reads it. This single late pass covers the case where the window is built first and the
+   * plugin registers its action afterwards. The log line is the only evidence a headless build can give.
+   */
+  private fun refreshBarsAfterStartup() {
+    Alarm(Alarm.ThreadToUse.SWING_THREAD, null).addRequest(Runnable {
+      CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+      logToolbarGroups(ActionManager.getInstance())
+    }, REFRESH_DELAY_MILLIS)
+  }
+
+  /**
+   * Hides the toolbar buttons the way the "Customize Toolbar" dialog does.
+   *
+   * That dialog does not edit the toolbar group. It records an [ActionUrl] of the type [ActionUrl.DELETED] in
+   * [CustomActionsSchema], and the toolbar drops the matching child while it builds the group. The record lives in the
+   * settings, so it applies before the first build as well as after a rebuild.
+   *
+   * The path of the record follows the dialog: the root, the name of the toolbar, and the label of the side. The toolbar
+   * matches a record by the *last* element and by the element after the root, so a hand-made record with the same
+   * content is recognised and not written twice.
+   *
+   * @return true when a new record was added.
+   */
+  private fun hideToolbarButtons(actionManager: ActionManager): Boolean {
+    val schema = CustomActionsSchema.getInstance()
+    var added = false
+    for ((groupId, groupLabel, actionId) in HIDDEN_TOOLBAR_BUTTONS) {
+      // `root` and the toolbar title are the first two elements the dialog writes. The title is read from the bundle so
+      // a translated IDE gets the same path.
+      val groupPath = arrayListOf(ROOT_GROUP_NAME, ActionsTreeUtil.getMainToolbar(), groupLabel)
+      // A record of the type `DELETED` is what this method wants, so an existing one is enough: a second startup must
+      // not write the same record again.
+      if (schema.getActions().any { url ->
+          url.actionType == ActionUrl.DELETED && url.componentId == actionId && url.groupPath == groupPath
+        }) {
+        continue
+      }
+      // A record of another type for the same button cancels the record this method writes. `addAction` drops such a
+      // pair, so the old record is removed here instead, and a user who put the button back by hand cannot win.
+      val kept = schema.getActions().filterNot { url ->
+        url.componentId == actionId && url.groupPath.lastOrNull() == groupLabel
+      }
+      if (kept.size != schema.getActions().size) {
+        schema.setActions(kept)
+      }
+      schema.addAction(ActionUrl(groupPath, actionId, ActionUrl.DELETED,
+                                 toolbarChildPosition(actionManager, groupId, actionId)))
+      added = true
     }
-    if (!removed) {
+    if (added) {
+      schema.setCustomizationSchemaForCurrentProjects()
+    }
+    return added
+  }
+
+  /**
+   * Reports the position of [actionId] in [groupId].
+   *
+   * The position is a fallback that a record uses when the instance match fails. An unknown position is reported as
+   * [UNKNOWN_POSITION], which is past the end of any toolbar, so the fallback cannot remove the child that happens to sit
+   * at a guessed index.
+   */
+  private fun toolbarChildPosition(actionManager: ActionManager, groupId: String, actionId: String): Int {
+    val group = actionManager.getAction(groupId) as? DefaultActionGroup ?: return UNKNOWN_POSITION
+    val index = group.getChildActionsOrStubs().indexOfFirst { child ->
+      (if (child is ActionStubBase) child.id else actionManager.getId(child)) == actionId
+    }
+    return if (index < 0) UNKNOWN_POSITION else index
+  }
+
+  /**
+   * Removes the entries in [hiddenIds] from every group named in [groupIds], and drops the caches of [cacheGroupIds].
+   *
+   * A group and its children can arrive after this listener runs. The framework registers the actions of a plugin while
+   * it loads the plugin, and the toolbar of the window is built when the frame is shown, which is later than the frame
+   * creation event. The walk therefore repeats for a short while, and stops on its own when nothing is left to remove.
+   */
+  private fun pruneAll(
+    actionManager: ActionManager,
+    hiddenIds: Set<String>,
+    groupIds: List<String>,
+    cacheGroupIds: List<String>,
+    attemptsLeft: Int = PRUNE_ATTEMPTS,
+  ) {
+    var removed = false
+    for (groupId in groupIds) {
+      val group = actionManager.getAction(groupId) as? ActionGroup ?: continue
+      removed = pruneGroup(group, actionManager, hiddenIds) || removed
+    }
+    if (removed) {
+      // The children of a customised group are cached, so the bars have to build them again.
+      for (groupId in cacheGroupIds + groupIds) {
+        CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+      }
+      CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+    }
+    if (attemptsLeft <= 1) {
       return
     }
-    // The children of a customised group are cached, so the menu bar has to build them again.
-    for (groupId in HIDDEN_MENU_PARENT_GROUP_IDS) {
-      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
-    }
-    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+    // Run again after the frame is shown, when the toolbar holds its children. The delay is real: a burst of
+    // `invokeLater` calls would finish before the toolbar is built.
+    com.intellij.util.Alarm(Alarm.ThreadToUse.SWING_THREAD, null).addRequest(Runnable {
+      pruneAll(actionManager, hiddenIds, groupIds, cacheGroupIds, attemptsLeft - 1)
+    }, PRUNE_DELAY_MILLIS)
   }
 
   /**
@@ -91,6 +196,27 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       }
     }
     return removed
+  }
+
+  /**
+   * Reports what the customisation record did, for the log.
+   *
+   * The check reads `getDefaultChildrenOrStubs()` on the customised group. That method applies the records without
+   * running the update of any child, so it is safe on the startup thread, and it is the exact list the toolbar draws.
+   * A `stillDrawn=true` means the record did not match.
+   */
+  private fun logToolbarGroups(actionManager: ActionManager) {
+    val schema = CustomActionsSchema.getInstance()
+    for ((groupId, groupLabel, actionId) in HIDDEN_TOOLBAR_BUTTONS) {
+      val records = schema.getActions().count { url ->
+        url.actionType == ActionUrl.DELETED && url.componentId == actionId && url.groupPath.lastOrNull() == groupLabel
+      }
+      val corrected = schema.getCorrectedAction(groupId, groupLabel) as? CustomisedActionGroup
+      val stillDrawn = corrected?.getDefaultChildrenOrStubs()?.any { child ->
+        (if (child is ActionStubBase) child.id else actionManager.getId(child)) == actionId
+      }
+      LOG.info("PandaGit toolbar '$groupId': records=$records, stillDrawn=$stillDrawn, registered=${actionManager.getAction(actionId) != null}")
+    }
   }
 
   /**
@@ -205,7 +331,30 @@ internal class PandaGitMenuListener : AppLifecycleListener {
   }
 
   private companion object {
+    val LOG: Logger = Logger.getInstance("com.pandagit.PandaGitMenuListener")
+
     const val MAIN_MENU_ID = "MainMenu"
+
+    /** The name the customisation schema gives the root of every record. */
+    const val ROOT_GROUP_NAME = "root"
+
+    /**
+     * How many times the prune repeats.
+     *
+     * The toolbar of the window is built when the frame is shown, and a plugin registers its actions while it loads.
+     * Both can come after the frame creation event, so the walk repeats, and a repeated walk finds nothing once the tree
+     * is clean.
+     */
+    const val PRUNE_ATTEMPTS: Int = 12
+
+    /** How long to wait between two walks of the bars. */
+    const val PRUNE_DELAY_MILLIS: Int = 500
+
+    /** How long to wait before the single late pass that covers a late plugin load. */
+    const val REFRESH_DELAY_MILLIS: Int = 3_000
+
+    /** A position past the end of any toolbar, so a place-based match removes nothing. */
+    const val UNKNOWN_POSITION: Int = 10_000
 
     /** The id of the action that opens the Find in Files panel. */
     const val FIND_IN_FILES_ACTION_ID = "FindInPath"
@@ -255,6 +404,25 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       "Help.KeymapReference",
       "ReportProblem",
       "SendFeedback",
+      // The toolbar widget menu, opened by the three dots at the right of the window title.
+      "RunAnything",
+      "ChangeKeymap",
+      // The toggle that brings back the toolbar of the old UI.
+      "ViewObsoleteToolbarAction",
+    )
+
+    /**
+     * The toolbar buttons that PandaGit hides, as (group id, group label, action id).
+     *
+     * The label is the name the customisation schema gave the group: `Right` for `MainToolbarRight`. The schema matches
+     * a record by that label, so the id alone is not enough.
+     *
+     * The hammer of the Atom Material Icons plugin is hidden here. The atom button of the plugin stays: it holds the
+     * settings a user may still want. The old toolbar is not listed, because PandaGit never shows it: the toggle that
+     * brings it back is removed from the View menu.
+     */
+    val HIDDEN_TOOLBAR_BUTTONS: List<Triple<String, String, String>> = listOf(
+      Triple("MainToolbarRight", "Right", "AtomFileIcons.OldToolbar"),
     )
 
     /**
@@ -270,6 +438,10 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       "Git.Menu",
       "WindowMenu",
       "HelpMenu",
+      // The popup of the three dots follows the same walk: Run Anything and Keymap sit there, beside Settings and
+      // Plugins, and a Git client offers neither.
+      "SettingsEntryPointGroup",
+      "UIToggleActions",
     )
 
     /**
