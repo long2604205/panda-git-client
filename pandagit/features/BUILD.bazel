@@ -44,6 +44,7 @@ jvm_library(
         "//platform/vcs-log/impl",
         "//platform/analysis-api:analysis",
         "//platform/vcs-impl",
+        "//plugins/terminal/frontend",
     ],
 )
 
@@ -78,6 +79,7 @@ jvm_library(
         "//platform/vcs-log/impl:impl_test_lib",
         "//platform/analysis-api:analysis_test_lib",
         "//platform/vcs-impl:vcs-impl_test_lib",
+        "//plugins/terminal/frontend:frontend_test_lib",
     ],
 )
 ### auto-generated section `build intellij.pandagit.features` end

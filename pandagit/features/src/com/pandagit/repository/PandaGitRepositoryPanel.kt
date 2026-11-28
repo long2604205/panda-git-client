@@ -6,6 +6,8 @@ import com.intellij.ide.FrameStateListener
 import com.intellij.ide.ProjectColorChangeListener
 import com.intellij.ide.ProjectWindowCustomizerService
 import com.intellij.ide.RecentProjectsManager
+import com.intellij.ide.actions.RevealFileAction
+import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionGroup
@@ -26,6 +28,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.project.ProjectManager
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.MessageDialogBuilder
 import com.intellij.openapi.ui.addKeyboardAction
 import com.intellij.openapi.wm.IdeFrame
@@ -437,6 +440,8 @@ internal class PandaGitRepositoryPanel(
     private fun popupFor(item: PandaGitRepositoryItem): ActionPopupMenu {
       val group = DefaultActionGroup()
       group.add(OpenProjectAction(item))
+      group.addSeparator()
+      group.add(OpenInGroup(item))
       // The colour and the icon belong to a project that the IDE holds open, because both are written against the
       // project that runs. A row of a closed project shows neither, so the menu never offers a change that would reach
       // the wrong project.
@@ -450,6 +455,76 @@ internal class PandaGitRepositoryPanel(
       // The place of the recent project list, so the menu takes the same font, padding and hover colour as the menu of
       // that list. A generic popup place would use the larger padding of a toolbar popup.
       return ActionManager.getInstance().createActionPopupMenu(ActionPlaces.WELCOME_SCREEN, group)
+    }
+
+    /**
+     * The "Open in" submenu: the places that open the folder of the row outside the IDE.
+     *
+     * The entries act on the path of the row, so a project that is not open has the same behaviour as one that is. The
+     * submenu keeps the main menu short, the way the "Open in" menu of the editor does.
+     */
+    private inner class OpenInGroup(private val item: PandaGitRepositoryItem) : DefaultActionGroup(
+      PandaGitRepositoryBundle.message("repository.action.open.in"),
+      true,
+    ) {
+      init {
+        templatePresentation.icon = AllIcons.Actions.MenuOpen
+        templatePresentation.isHideGroupIfEmpty = true
+      }
+
+      override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+      override fun getChildren(event: AnActionEvent?): Array<AnAction> {
+        return arrayOf(OpenInExplorerAction(item), OpenTerminalAction(item))
+      }
+    }
+
+    /**
+     * Opens the folder of the row in the file manager of the system.
+     *
+     * The action works on the path, so a project that is not open has the same behaviour as one that is: the file
+     * manager opens the folder without the IDE opening the project.
+     */
+    private inner class OpenInExplorerAction(private val item: PandaGitRepositoryItem) : AnAction(
+      PandaGitRepositoryBundle.message("repository.action.open.explorer"),
+      null,
+      null,
+    ) {
+      override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+      override fun actionPerformed(event: AnActionEvent) {
+        val directory = java.nio.file.Path.of(item.path).toFile()
+        if (!directory.exists()) {
+          return
+        }
+        RevealFileAction.openFile(directory)
+      }
+    }
+
+    /**
+     * Opens a terminal of the IDE in the folder of the row.
+     *
+     * The terminal belongs to the terminal tool window, and its shell starts in the folder of the row. A row that is not
+     * open has no `Project`, and the terminal service needs one, so the tab is created in the project of this frame and
+     * its shell starts in the folder that the row names.
+     */
+    private inner class OpenTerminalAction(private val item: PandaGitRepositoryItem) : AnAction(
+      PandaGitRepositoryBundle.message("repository.action.open.terminal"),
+      null,
+      AllIcons.Debugger.Console,
+    ) {      override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+      override fun actionPerformed(event: AnActionEvent) {
+        val target = item.project ?: project
+        if (target.isDisposed) {
+          return
+        }
+        TerminalToolWindowTabsManager.getInstance(target)
+          .createTabBuilder()
+          .workingDirectory(item.path)
+          .tabName(item.name)
+          .createTab()
+      }
     }
 
     /**

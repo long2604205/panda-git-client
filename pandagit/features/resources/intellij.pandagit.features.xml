@@ -18,6 +18,7 @@
     <module name="intellij.platform.vcs.log.impl" />
     <module name="intellij.platform.analysis" />
     <module name="intellij.platform.vcs.impl" />
+    <module name="intellij.terminal.frontend" />
   </dependencies>
   <extensions defaultExtensionNs="com.intellij">
     <projectFrameCapabilitiesProvider
