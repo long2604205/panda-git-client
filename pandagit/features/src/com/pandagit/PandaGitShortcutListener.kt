@@ -21,9 +21,16 @@ internal class PandaGitShortcutListener : AppLifecycleListener {
         keymap.removeShortcut(actionId, shortcut)
       }
     }
+    // Find in Files is an empty action now, but its shortcut would still reach the empty action and do nothing visible.
+    // Removing the shortcut keeps Ctrl+Shift+F from doing anything at all.
+    for (shortcut in keymap.getShortcuts(FIND_IN_FILES_ACTION_ID)) {
+      keymap.removeShortcut(FIND_IN_FILES_ACTION_ID, shortcut)
+    }
   }
 
   private companion object {
+    /** The id of the action that opens the Find in Files panel. */
+    const val FIND_IN_FILES_ACTION_ID = "FindInPath"
     /**
      * The actions that open the search popup.
      *

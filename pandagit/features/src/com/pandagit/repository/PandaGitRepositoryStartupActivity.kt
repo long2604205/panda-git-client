@@ -1,11 +1,17 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.pandagit.repository
 
+import com.intellij.ide.GeneralSettings
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.EmptyAction
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.util.Alarm
 import com.pandagit.branch.PandaGitConsoleOnlyActivity
 import com.pandagit.branch.PandaGitLogEditorTab
@@ -43,6 +49,35 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
     PandaGitConsoleOnlyActivity.install(project)
 
     hideVersionControlOnStartup(project)
+    activateRepositoryOnce(project)
+  }
+
+  /**
+   * Puts the Repository tab in front once, at startup.
+   *
+   * A project opened through File > Open can land on the Project view while the platform builds the tree. One correction
+   * at startup is enough. Reacting to every show of the Project tab would fight the user: a click on that tab would move
+   * the selection straight back to Repository, and the Project view could never open.
+   */
+  private fun activateRepositoryOnce(project: Project) {
+    val connection = project.messageBus.connect(project)
+    connection.subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
+      override fun stateChanged(toolWindowManager: ToolWindowManager) {
+        if (project.isDisposed) {
+          connection.disconnect()
+          return
+        }
+        val repository = toolWindowManager.getToolWindow(REPOSITORY_TOOL_WINDOW_ID)
+        if (repository == null || !repository.isAvailable) {
+          return
+        }
+        if (!repository.isActive) {
+          repository.activate(null)
+        }
+        // One correction, then the listener leaves the choice of tab to the user.
+        connection.disconnect()
+      }
+    })
   }
 
   /**

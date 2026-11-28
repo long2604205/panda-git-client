@@ -19,7 +19,7 @@ internal val LOG_TAB_ICON: Icon
   get() = AllIcons.Vcs.Branch
 
 /**
- * Gives the log tab its fixed name.
+ * Gives the log tab one fixed name.
  *
  * The platform names a log tab after the branches that its filter selects, so the name would change on every branch
  * click. This provider answers first, because the platform takes the first provider that returns a name, and the Git

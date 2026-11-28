@@ -1,6 +1,10 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.pandagit.branch
 
+import com.intellij.icons.AllIcons
+import com.intellij.ide.ui.LafManager
+import com.intellij.ide.ui.MainMenuDisplayMode
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.runInEdt
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowId
@@ -43,6 +47,27 @@ internal object PandaGitConsoleOnlyActivity {
    */
   fun install(project: Project) {
     install(project, attemptsLeft = RETRY_ATTEMPTS)
+    renameToConsole(project)
+  }
+
+  /**
+   * Renames the window and gives it the console icon.
+   *
+   * The window holds one tab after the trim, and that tab is the console. A tab named after version control, with the
+   * version control icon, would describe a place where a user reads a change list, and this window no longer holds one.
+   */
+  private fun renameToConsole(project: Project) {
+    runInEdt {
+      if (project.isDisposed) {
+        return@runInEdt
+      }
+      val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.VCS) ?: return@runInEdt
+      toolWindow.setStripeTitle(CONSOLE_TAB_NAME)
+      toolWindow.setTitle(CONSOLE_TAB_NAME)
+      // The terminal already owns the shell icon, and a second tab with the same icon reads as a second terminal.
+      // The log icon names what this window really holds: the history of Git commands.
+      toolWindow.setIcon(AllIcons.Vcs.History)
+    }
   }
 
   /**

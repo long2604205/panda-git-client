@@ -2,10 +2,14 @@
 package com.pandagit
 
 import com.intellij.ide.AppLifecycleListener
+import com.intellij.ide.GeneralSettings
+import com.intellij.ide.ui.MainMenuDisplayMode
+import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.customization.CustomActionsSchema
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.EmptyAction
+import com.intellij.openapi.util.registry.Registry
 
 /**
  * Removes the IDE menus and toolbar entries that a Git client does not need.
@@ -21,6 +25,66 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     val actionManager = ActionManager.getInstance()
     removeMainMenuGroups(actionManager)
     hideBarActions(actionManager)
+    pinOpenProjectToThisWindow()
+    removeFindInFiles(actionManager)
+    turnOffProjectGradient()
+    putMainMenuAboveToolbar()
+  }
+
+  /**
+   * Turns off the project gradient.
+   *
+   * The gradient paints a colour wash behind the project frame. PandaGit reads a diff and a history, and a wash behind
+   * them lowers the contrast of the text that matters.
+   *
+   * The switch is a UI setting, not a registry key: `differentiateProjects` is the value that the
+   * "Show Project Gradient" item reads and writes.
+   */
+  private fun turnOffProjectGradient() {
+    val settings = UISettings.getInstance()
+    if (settings.differentiateProjects) {
+      settings.differentiateProjects = false
+      settings.fireUISettingsChanged()
+    }
+  }
+
+  /**
+   * Puts the main menu above the main toolbar.
+   *
+   * The panel of this client is wide and flat, and a separate menu row keeps the menu where a user of a desktop
+   * application looks for it, instead of behind a hamburger button.
+   */
+  private fun putMainMenuAboveToolbar() {
+    val settings = UISettings.getInstance()
+    if (settings.mainMenuDisplayMode != MainMenuDisplayMode.SEPARATE_TOOLBAR) {
+      settings.mainMenuDisplayMode = MainMenuDisplayMode.SEPARATE_TOOLBAR
+      settings.fireUISettingsChanged()
+    }
+  }
+
+  /**
+   * Makes every project open in the window that is already there.
+   *
+   * A new window asks the user a question about this window or a new one, and a Git client reads one repository at a
+   * time. The answer is stored, so the question never comes again, and it is set before any project opens.
+   */
+  private fun pinOpenProjectToThisWindow() {
+    GeneralSettings.getInstance().confirmOpenNewProject = GeneralSettings.OPEN_PROJECT_SAME_WINDOW
+  }
+
+  /**
+   * Replaces the Find in Files action with an empty one, so Ctrl+Shift+F reaches nothing.
+   *
+   * A Git client reads a diff and a history, not the text of a source tree. The action would open an empty panel that
+   * searches nothing, and its shortcut belongs to no other action.
+   */
+  private fun removeFindInFiles(actionManager: ActionManager) {
+    if (actionManager.getAction(FIND_IN_FILES_ACTION_ID) == null) {
+      return
+    }
+    actionManager.replaceAction(FIND_IN_FILES_ACTION_ID, EmptyAction())
+    CustomActionsSchema.getInstance().invalidateCustomizedActionGroup("FindPopupGroup")
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
   }
 
   private fun removeMainMenuGroups(actionManager: ActionManager) {
@@ -60,6 +124,9 @@ internal class PandaGitMenuListener : AppLifecycleListener {
 
   private companion object {
     const val MAIN_MENU_ID = "MainMenu"
+
+    /** The id of the action that opens the Find in Files panel. */
+    const val FIND_IN_FILES_ACTION_ID = "FindInPath"
 
     /**
      * The menu groups that leave the main menu bar.

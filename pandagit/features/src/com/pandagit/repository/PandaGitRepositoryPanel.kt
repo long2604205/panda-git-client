@@ -3,12 +3,21 @@ package com.pandagit.repository
 
 import com.intellij.icons.AllIcons
 import com.intellij.ide.FrameStateListener
+import com.intellij.ide.ProjectColorChangeListener
+import com.intellij.ide.ProjectWindowCustomizerService
 import com.intellij.ide.RecentProjectsManager
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionPopupMenu
 import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.EmptyAction
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
@@ -51,9 +60,7 @@ import java.awt.event.MouseEvent
 import javax.swing.Icon
 import javax.swing.JLabel
 import javax.swing.JList
-import javax.swing.JMenuItem
 import javax.swing.JPanel
-import javax.swing.JPopupMenu
 import javax.swing.KeyStroke
 import javax.swing.ListCellRenderer
 import javax.swing.ListModel
@@ -152,6 +159,18 @@ internal class PandaGitRepositoryPanel(
     busConnection.subscribe(RecentProjectsManager.RECENT_PROJECTS_CHANGE_TOPIC, object : RecentProjectsManager.RecentProjectsChange {
       override fun change() {
         scheduleRefresh()
+      }
+    })
+    // A colour change writes the recent project state but does not report a recent project change, so the row would keep
+    // the old icon. This topic carries the path that changed, and the row redraws with the new colour.
+    busConnection.subscribe(ProjectWindowCustomizerService.PROJECT_COLOR_CHANGE_TOPIC, object : ProjectColorChangeListener {
+      override fun projectColorChanged(projectPath: String) {
+        ApplicationManager.getApplication().invokeLater {
+          if (!disposed && !project.isDisposed) {
+            lastSignature = null
+            refresh()
+          }
+        }
       }
     })
     busConnection.subscribe(ProjectCloseListener.TOPIC, object : ProjectCloseListener {
@@ -352,7 +371,7 @@ internal class PandaGitRepositoryPanel(
       }
       val row = indexAt(event) ?: return false
       val item = model.getElementAt(row)
-      if (!item.isOpen) {
+      if (!item.isOpen || item.isActive) {
         return false
       }
       val bounds = closeButtonBounds(row) ?: return false
@@ -381,23 +400,178 @@ internal class PandaGitRepositoryPanel(
       if (!event.isPopupTrigger) {
         return
       }
-      val row = indexAt(event) ?: return
+      val row = indexAt(event)
+      if (row == null) {
+        // A right click below the last row belongs to the empty space of the list, and its only action is to add a
+        // project, the same way File > Open does.
+        markTarget(null)
+        emptySpacePopup().component.show(list, event.x, event.y)
+        return
+      }
       markTarget(row)
       val item = model.getElementAt(row)
-      val popup = JPopupMenu()
-      popup.add(menuItem(PandaGitRepositoryBundle.message("repository.action.open")) { open(item) })
-      if (item.isOpen) {
-        popup.add(menuItem(PandaGitRepositoryBundle.message("repository.action.close")) { closeProject(item) })
-      }
-      popup.addSeparator()
-      popup.add(menuItem(PandaGitRepositoryBundle.message("repository.action.remove")) { remove(item) })
-      popup.show(list, event.x, event.y)
+      popupFor(item).component.show(list, event.x, event.y)
     }
 
-    private fun menuItem(text: String, action: () -> Unit): JMenuItem {
-      return JMenuItem(text).apply {
-        addActionListener { action() }
+    /**
+     * The menu of the empty space: one entry that adds a project.
+     *
+     * The entry is an action of this panel, not a platform action, because the platform action for "Open" carries the
+     * label and the icon of the Welcome screen. A menu of one item should name its one job.
+     */
+    private fun emptySpacePopup(): ActionPopupMenu {
+      val group = DefaultActionGroup()
+      group.add(AddProjectAction())
+      return ActionManager.getInstance().createActionPopupMenu(ActionPlaces.WELCOME_SCREEN, group)
+    }
+
+    /**
+     * Builds the menu with the platform, so it takes the colours, the fonts, the icons and the shortcuts of the theme.
+     *
+     * A plain `JPopupMenu` would draw itself with the look of the system and stand out against every other menu of the
+     * IDE. The actions are platform actions, so a shortcut and a label stay consistent with the rest of the IDE.
+     *
+     * Removing a project that the IDE holds open is refused. The row would leave a window on screen with no entry in the
+     * list, and the user would have no way back to it. The menu greys the item out, which says why.
+     */
+    private fun popupFor(item: PandaGitRepositoryItem): ActionPopupMenu {
+      val group = DefaultActionGroup()
+      group.add(OpenProjectAction(item))
+      // The colour and the icon belong to a project that the IDE holds open, because both are written against the
+      // project that runs. A row of a closed project shows neither, so the menu never offers a change that would reach
+      // the wrong project.
+      if (item.isOpen) {
+        group.addSeparator()
+        group.add(PandaGitProjectColorGroup(item.path, item.name, item.project ?: project))
+        group.add(ChangeIconAction(item))
       }
+      group.addSeparator()
+      group.add(RemoveProjectAction(item))
+      // The place of the recent project list, so the menu takes the same font, padding and hover colour as the menu of
+      // that list. A generic popup place would use the larger padding of a toolbar popup.
+      return ActionManager.getInstance().createActionPopupMenu(ActionPlaces.WELCOME_SCREEN, group)
+    }
+
+    /**
+     * Opens the project picker, the way File > Open does.
+     *
+     * A user who right clicks the empty space asks for another project, so the action runs the platform action of the
+     * File menu, and the outcome is the same dialog.
+     */
+    private inner class AddProjectAction : AnAction(
+      PandaGitRepositoryBundle.message("repository.action.add"),
+      null,
+      AllIcons.Actions.MenuOpen,
+    ) {
+      override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+      override fun actionPerformed(event: AnActionEvent) {
+        val open = ActionManager.getInstance().getAction(OPEN_PROJECT_FILE_ACTION_ID) ?: return
+        val context = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, project)
+        open.actionPerformed(AnActionEvent.createFromAnAction(open, null, ActionPlaces.WELCOME_SCREEN, context))
+      }
+    }
+
+    /**
+     * Opens the icon dialog of the project of the row.
+     *
+     * The platform action reads its project from the tree of the Welcome screen, and this panel holds a list. The action
+     * therefore runs with the project of the row as its context, so the dialog edits that project.
+     */
+    private inner class ChangeIconAction(private val item: PandaGitRepositoryItem) : AnAction(
+      PandaGitRepositoryBundle.message("repository.action.set.icon"),
+      null,
+      AllIcons.Actions.Edit,
+    ) {
+      override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+      override fun update(event: AnActionEvent) {
+        event.presentation.isEnabled = item.project != null
+      }
+
+      override fun actionPerformed(event: AnActionEvent) {
+        val rowProject = item.project ?: return
+        val changeIcon = ActionManager.getInstance().getAction(CHANGE_ICON_ACTION_ID) ?: return
+        val context = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, rowProject)
+        changeIcon.actionPerformed(AnActionEvent.createFromAnAction(changeIcon, null, ActionPlaces.WELCOME_SCREEN, context))
+      }
+    }
+
+    /** A platform action, taken by id, so this menu offers what the rest of the IDE offers. */
+    private fun platformAction(actionId: String): AnAction {
+      return ActionManager.getInstance().getAction(actionId) ?: EmptyAction.createEmptyAction(null, null, false)
+    }
+  }
+
+  /**
+   * Opens the project of the row, the way the Welcome screen does.
+   *
+   * The action is disabled for the project that already owns the focused frame: opening it would close and reopen the
+   * same window, and the row already marks itself as the one in front.
+   */
+  private inner class OpenProjectAction(private val item: PandaGitRepositoryItem) : AnAction(
+    PandaGitRepositoryBundle.message("repository.action.open"),
+    null,
+    AllIcons.Actions.MenuOpen,
+  ) {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+    override fun update(event: AnActionEvent) {
+      event.presentation.isEnabled = !item.isActive
+      event.presentation.description = if (item.isActive) {
+        PandaGitRepositoryBundle.message("repository.action.open.disabled")
+      }
+      else {
+        null
+      }
+    }
+
+    override fun actionPerformed(event: AnActionEvent) {
+      open(item)
+    }
+  }
+
+  /** Closes the project of the row, which is legal for a project that the IDE holds open. */
+  private inner class CloseProjectAction(private val item: PandaGitRepositoryItem) : AnAction(
+    PandaGitRepositoryBundle.message("repository.action.close"),
+    null,
+    AllIcons.Actions.Cancel,
+  ) {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+    override fun actionPerformed(event: AnActionEvent) {
+      closeProject(item)
+    }
+  }
+
+  /**
+   * Removes the project of the row from the recent list.
+   *
+   * The action is disabled for a project that the IDE holds open: its row would leave a window on screen with no entry in
+   * the list.
+   */
+  private inner class RemoveProjectAction(private val item: PandaGitRepositoryItem) : AnAction(
+    PandaGitRepositoryBundle.message("repository.action.remove"),
+    null,
+    AllIcons.Actions.GC,
+  ) {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+
+    override fun update(event: AnActionEvent) {
+      event.presentation.isEnabled = !item.isOpen
+      event.presentation.description = if (item.isOpen) {
+        PandaGitRepositoryBundle.message("repository.action.remove.disabled")
+      }
+      else {
+        null
+      }
+    }
+
+    override fun actionPerformed(event: AnActionEvent) {
+      if (item.isOpen) {
+        return
+      }
+      remove(item)
     }
   }
 
@@ -471,7 +645,10 @@ internal class PandaGitRepositoryPanel(
       branchLabel.isVisible = value.branchName != null
       branchLabel.text = value.branchName.orEmpty()
       branchLabel.foreground = detailColor
-      closeLabel.isVisible = value.isOpen && marked
+      // The close button is hidden for the project that owns the focused frame. A close would take the window away under
+      // the pointer, and a fixed row would leave no mark of which project the window is. A background project keeps the
+      // button, so a user can still close it from here.
+      closeLabel.isVisible = value.isOpen && marked && !value.isActive
 
       toolTipText = value.pathText
 
@@ -504,6 +681,12 @@ internal class PandaGitRepositoryPanel(
   }
 
   private companion object {
+    /** The id of the action that opens the project picker, the same one that the Welcome screen uses. */
+    const val OPEN_PROJECT_FILE_ACTION_ID = "WelcomeScreen.OpenDirectoryProject"
+
+    /** The id of the action that opens the custom icon dialog of a project. */
+    const val CHANGE_ICON_ACTION_ID = "WelcomeScreen.ChangeProjectIcon"
+
     const val ROW_HORIZONTAL_PADDING = 8
     const val ROW_VERTICAL_PADDING = 6
     const val CLOSE_BUTTON_SIZE = 16

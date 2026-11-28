@@ -19,7 +19,9 @@ import com.intellij.openapi.wm.ex.ProjectFrameUiPolicy
  * still points at a real directory.
  *
  * The UI policy names the Repository tab as the tab to activate on start. The platform activates it before it presents
- * the Project view, so a project opens on the recent project list and not on the file tree.
+ * the Project view, so a project opens on the recent project list and not on the file tree. The Project tab stays hidden
+ * at start, because a Git client begins on a repository, and the file tree joins on a click. The same policy applies to
+ * every way a project can open, so File > Open lands on the Repository tab like every other path.
  */
 internal class PandaGitProjectFrameCapabilitiesProvider : ProjectFrameCapabilitiesProvider {
   override fun getCapabilities(project: Project): Set<ProjectFrameCapability> {
