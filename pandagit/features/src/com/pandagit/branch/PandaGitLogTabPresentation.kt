@@ -14,9 +14,9 @@ import javax.swing.Icon
 /** The fixed name of the log tab. */
 internal const val LOG_TAB_TITLE: String = "Git Logs"
 
-/** The icon of the log tab: the history icon, which tells it apart from the Branch tool window. */
+/** The icon of the log tab, which is the icon of the Branch tool window. */
 internal val LOG_TAB_ICON: Icon
-  get() = AllIcons.Vcs.History
+  get() = AllIcons.Vcs.Branch
 
 /**
  * Gives the log tab its fixed name.
@@ -36,10 +36,11 @@ internal class PandaGitLogTabTitleProvider : EditorTabTitleProvider, DumbAware {
 }
 
 /**
- * Gives the log tab its own icon.
+ * Gives the log tab the icon of the Branch tool window.
  *
- * This provider answers first for the same reason as [PandaGitLogTabTitleProvider]: the Git plugin's provider returns
- * the branch icon, and that icon would make the log tab look like the Branch tool window.
+ * The two tabs show the two halves of the same Git history: the branches, and the commits of those branches. One icon
+ * tells a user that they belong together. This provider answers first for the same reason as
+ * [PandaGitLogTabTitleProvider]: the Git plugin's provider returns its own icon, and that icon would win otherwise.
  */
 internal class PandaGitLogFileIconProvider : FileIconProvider {
   override fun getIcon(file: VirtualFile, flags: Int, project: Project?): Icon? {

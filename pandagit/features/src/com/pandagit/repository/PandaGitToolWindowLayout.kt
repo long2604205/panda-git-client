@@ -27,15 +27,14 @@ internal const val BRANCH_TOOL_WINDOW_ID: String = "Branch"
 private const val PLACED_KEY: String = "pandagit.repository.placed"
 
 /**
- * Adds the Repository tool window to the left stripe of the factory default layout, and shows the Version Control
- * tool window.
+ * Adds the Repository tool window to the left stripe of the factory default layout.
  *
  * The descriptor orders this extension before the platform one, and the layout builder keeps the entry that it already
  * holds. Repository therefore sits above Project, and Commit and Structure follow in the platform order.
  *
- * Version Control is a bottom tab, so it fits beside Repository without a split pane. It stays visible, because a Git
- * client reads the change list on the same screen as the recent project list. A layout that a project saved keeps its
- * own visibility, so [ensureVersionControlShown] handles those projects.
+ * The Branch tab takes the lower half of the left stripe, because a Git client starts on the branches. Version Control
+ * stays hidden: its console reports a command, and a user opens it when a command reports something. The tab stays
+ * available, so one click brings it back.
  */
 internal class PandaGitToolWindowLayout : DefaultToolWindowLayoutExtension {
   override fun buildV1Layout(builder: DefaultToolWindowLayoutBuilder) {
@@ -51,7 +50,7 @@ internal class PandaGitToolWindowLayout : DefaultToolWindowLayoutExtension {
       seedIntoExistingLayout()
     }
     builder.bottom.addOrUpdate(VERSION_CONTROL_TOOL_WINDOW_ID) {
-      isVisible = true
+      isVisible = false
     }
   }
 

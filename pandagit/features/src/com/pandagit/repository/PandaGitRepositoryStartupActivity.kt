@@ -1,30 +1,26 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.pandagit.repository
 
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
-import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.openapi.wm.ex.ToolWindowManagerListener
-import com.intellij.util.messages.MessageBusConnection
+import com.intellij.util.Alarm
 import com.pandagit.branch.PandaGitConsoleOnlyActivity
 import com.pandagit.branch.PandaGitLogEditorTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Opens a project on the Repository tab, with the Version Control tab below it.
+ * Opens a project on the Repository tab, with the Branch tab below it.
  *
  * The platform presents the Project view while the project frame is allocated, and a post-startup activity runs after
  * that. Activating the Repository tab here therefore wins over the Project view, which the same stripe hides.
  *
- * Version Control starts unavailable on purpose. `VcsToolWindowFactory.shouldBeAvailable` answers false, because a
- * version control root is not known while the frame is built. The tab becomes available later, when the version control
- * manager reports a mapping, and that moment raises `ToolWindowAvailable`. The activity shows the tab now if it is
- * already available, and the listener shows it when it becomes available. The listener stops at the first success, so a
- * tab that the user closes afterwards stays closed.
+ * The Branch tab is activated on the lower half of the left stripe, because a Git client starts on the branches. The
+ * Version Control tool window is hidden instead: its console is a tool for a command that failed, not the place a user
+ * begins.
  */
 internal class PandaGitRepositoryStartupActivity : ProjectActivity {
   override suspend fun execute(project: Project) {
@@ -38,6 +34,7 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
       if (repository != null && repository.isAvailable && !repository.isActive) {
         repository.activate(null)
       }
+      activateBranch(project)
     }
 
     // The log of a PandaGit project lives in an editor tab, because there is no log tool window to hold it.
@@ -45,53 +42,58 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
     // The Version Control tool window keeps its console and drops the Log tab, which repeats the same history.
     PandaGitConsoleOnlyActivity.install(project)
 
-    val connection = project.messageBus.connect(project)
-    withContext(Dispatchers.EDT) {
-      if (showVersionControlOnce(project, connection)) {
-        return@withContext
-      }
-    }
-    connection.subscribe(ToolWindowManagerListener.TOPIC, object : ToolWindowManagerListener {
-      override fun stateChanged(toolWindowManager: ToolWindowManager,
-                                toolWindow: ToolWindow,
-                                changeType: ToolWindowManagerListener.ToolWindowManagerEventType) {
-        if (changeType != ToolWindowManagerListener.ToolWindowManagerEventType.ToolWindowAvailable) {
-          return
-        }
-        if (toolWindow.id != VERSION_CONTROL_TOOL_WINDOW_ID) {
-          return
-        }
-        // The event can arrive on any thread, and showing a tool window needs the EDT.
-        ApplicationManager.getApplication().invokeLater {
-          showVersionControlOnce(project, connection)
-        }
-      }
-    })
+    hideVersionControlOnStartup(project)
   }
 
   /**
-   * Shows the Version Control tab when it is available and hidden.
+   * Activates the Branch tab on the lower half of the left stripe.
    *
-   * Belongs on the EDT, because showing a tool window changes the layout.
-   *
-   * @return true when the work is done, either because the tab is visible or because it was shown now.
+   * The tab can register after this activity runs, so the call waits for the tab to exist and to be available.
    */
-  private fun showVersionControlOnce(project: Project, connection: MessageBusConnection): Boolean {
-    if (project.isDisposed) {
-      connection.disconnect()
-      return true
+  private fun activateBranch(project: Project, attemptsLeft: Int = 100) {
+    if (attemptsLeft <= 0 || project.isDisposed) {
+      return
     }
-    val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(VERSION_CONTROL_TOOL_WINDOW_ID) ?: return false
-    if (toolWindow.isVisible) {
-      // The project restored the tab, which is a choice of the user.
-      connection.disconnect()
-      return true
+    val branch = ToolWindowManager.getInstance(project).getToolWindow(BRANCH_TOOL_WINDOW_ID)
+    if (branch == null || !branch.isAvailable) {
+      Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
+        activateBranch(project, attemptsLeft - 1)
+      }, RETRY_DELAY_MILLIS)
+      return
     }
-    if (!toolWindow.isAvailable) {
-      return false
+    if (!branch.isActive) {
+      branch.activate(null)
     }
-    toolWindow.show()
-    connection.disconnect()
-    return true
+  }
+
+  /**
+   * Hides the Version Control tool window, unless the user left it open.
+   *
+   * A project keeps the visibility that it saved, so a tab that the user opened stays open. The first run of a project
+   * has no saved state, and there the tab starts hidden.
+   */
+  private fun hideVersionControlOnStartup(project: Project) {
+    val properties = PropertiesComponent.getInstance(project)
+    if (properties.getBoolean(VERSION_CONTROL_HIDDEN_KEY, false)) {
+      return
+    }
+    properties.setValue(VERSION_CONTROL_HIDDEN_KEY, true)
+    Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
+      if (project.isDisposed) {
+        return@Runnable
+      }
+      val versionControl = ToolWindowManager.getInstance(project).getToolWindow(VERSION_CONTROL_TOOL_WINDOW_ID)
+      if (versionControl != null && versionControl.isVisible) {
+        versionControl.hide()
+      }
+    }, RETRY_DELAY_MILLIS)
+  }
+
+  private companion object {
+    /** Records that this project already started with the Version Control tab hidden. */
+    const val VERSION_CONTROL_HIDDEN_KEY: String = "pandagit.versionControl.hidden"
+
+    /** How long to wait before another attempt to reach a tool window. */
+    const val RETRY_DELAY_MILLIS: Int = 300
   }
 }
