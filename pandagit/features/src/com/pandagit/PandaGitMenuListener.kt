@@ -9,6 +9,7 @@ import com.intellij.ide.ui.customization.CustomActionsSchema
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.EmptyAction
+import com.intellij.openapi.updateSettings.impl.UpdateSettings
 import com.intellij.openapi.util.registry.Registry
 
 /**
@@ -29,6 +30,27 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     removeFindInFiles(actionManager)
     turnOffProjectGradient()
     putMainMenuAboveToolbar()
+    turnOffUpdateCheck()
+  }
+
+  /**
+   * Stops the IDE from checking for a platform update.
+   *
+   * A check reaches the JetBrains update server, and an available update offers to install itself. The install runs
+   * `elevator.exe`, which asks Windows for administrator rights, so the user sees a system prompt to allow changes on the
+   * device. PandaGit ships its own installer, and an update that replaced the installed files would take that installer
+   * away, so a check has no use here.
+   *
+   * The plugin check goes with it, because it reaches the same server for the same purpose.
+   */
+  private fun turnOffUpdateCheck() {
+    val settings = UpdateSettings.getInstance()
+    if (settings.isCheckNeeded) {
+      settings.isCheckNeeded = false
+    }
+    if (settings.isPluginsCheckNeeded) {
+      settings.isPluginsCheckNeeded = false
+    }
   }
 
   /**
