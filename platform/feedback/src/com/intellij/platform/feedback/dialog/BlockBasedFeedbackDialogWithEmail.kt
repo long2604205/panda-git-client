@@ -64,10 +64,19 @@ abstract class BlockBasedFeedbackDialogWithEmail<T : SystemDataJsonSerializable>
     val collectedData = collectDataToJsonObject()
     val zendeskTicketTags = computeZendeskTicketTags(collectedData)
 
+    val plainText = collectDataToPlainText()
+    // PandaGit ships its own build, and the support desk behind the JetBrains form does not know this product. The
+    // answer therefore goes to the address of the build instead of the form, so the report reaches the person who
+    // can act on it. The dialog keeps every field and every check; only the destination changes.
+    if (PandaGitFeedbackRecipient.open(plainText)) {
+      showThanksNotification()
+      return
+    }
+
     val feedbackData = FeedbackRequestDataWithDetailedAnswer(
       emailBlockWithAgreement.getEmailAddressIfSpecified(),
       zendeskTicketTitle,
-      collectDataToPlainText(),
+      plainText,
       DEFAULT_FEEDBACK_CONSENT_ID,
       shouldAutoCloseZendeskTicket(),
       zendeskTicketTags,

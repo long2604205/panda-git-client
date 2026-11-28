@@ -254,6 +254,7 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       "Help.JetBrainsTV",
       "Help.KeymapReference",
       "ReportProblem",
+      "SendFeedback",
     )
 
     /**

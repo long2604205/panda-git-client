@@ -157,6 +157,17 @@ abstract class BlockBasedFeedbackDialog<T : SystemDataJsonSerializable>(
   }
 
   protected open fun sendFeedbackData() {
+    // PandaGit ships its own build, and the support desk behind the JetBrains form does not know this product. The
+    // answer therefore goes to the address of the build instead of the form, so the report reaches the person who
+    // can act on it. The dialog keeps every field and every check; only the destination changes.
+    // This dialog has no email block, so it has no plain-text form of its own. The JSON that the platform form would
+    // receive names every answer and the system information, which is what the maintainer needs.
+    val report = myJsonConverter.encodeToString(JsonObject.serializer(), collectDataToJsonObject())
+    if (PandaGitFeedbackRecipient.open(report)) {
+      showThanksNotification()
+      return
+    }
+
     val feedbackData = FeedbackRequestData(myFeedbackReportId, collectDataToJsonObject())
     submitFeedback(feedbackData,
                    { showThanksNotification() },

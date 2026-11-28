@@ -8,6 +8,7 @@ import com.intellij.openapi.observable.properties.PropertyGraph
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.ex.MultiLineLabel
+import com.intellij.platform.feedback.dialog.PandaGitFeedbackRecipient
 import com.intellij.platform.feedback.dialog.COMMON_FEEDBACK_SYSTEM_INFO_VERSION
 import com.intellij.platform.feedback.dialog.CommonFeedbackSystemData
 import com.intellij.platform.feedback.dialog.adjustBehaviourForFeedbackForm
@@ -121,6 +122,11 @@ internal class LocalizationFeedbackDialog(
 
   override fun doOKAction() {
     super.doOKAction()
+    // The report goes to the address of this build, not to the platform form, for the reason stated in
+    // PandaGitFeedbackRecipient.
+    if (PandaGitFeedbackRecipient.open(jsonConverter.encodeToString(JsonObject.serializer(), createCollectedDataJsonString()))) {
+      return
+    }
     val feedbackData = FeedbackRequestData(feedbackReportId, createCollectedDataJsonString())
     submitFeedback(feedbackData,
                    { }, { },
