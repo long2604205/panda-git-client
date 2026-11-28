@@ -23,14 +23,22 @@ internal class PandaGitShortcutListener : AppLifecycleListener {
     }
     // Find in Files is an empty action now, but its shortcut would still reach the empty action and do nothing visible.
     // Removing the shortcut keeps Ctrl+Shift+F from doing anything at all.
-    for (shortcut in keymap.getShortcuts(FIND_IN_FILES_ACTION_ID)) {
-      keymap.removeShortcut(FIND_IN_FILES_ACTION_ID, shortcut)
+    for (actionId in EMPTIED_ACTION_IDS) {
+      for (shortcut in keymap.getShortcuts(actionId)) {
+        keymap.removeShortcut(actionId, shortcut)
+      }
     }
   }
 
   private companion object {
-    /** The id of the action that opens the Find in Files panel. */
-    const val FIND_IN_FILES_ACTION_ID = "FindInPath"
+    /** The ids of the actions that hold a shortcut without a menu entry to reach. */
+    val EMPTIED_ACTION_IDS = listOf(
+      "FindInPath",
+      // Find Action opens the popup that lists every action of the IDE. The Help menu entry is gone, and the popup only
+      // offers commands that a Git client never runs, so Ctrl+Shift+A must not open it either.
+      "GotoAction",
+    )
+
     /**
      * The actions that open the search popup.
      *

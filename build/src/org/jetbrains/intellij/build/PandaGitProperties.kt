@@ -85,8 +85,7 @@ private val PANDA_GIT_DROPPED_PLUGINS: List<String> = listOf(
 )
 
 class PandaGitProperties(private val communityHome: Path) : IdeaCommunityProperties(communityHome) {
-  init {
-    productLayout.bundledPluginModules = PANDA_GIT_DROPPED_PLUGINS.fold(productLayout.bundledPluginModules) { modules, dropped ->
+  init {    productLayout.bundledPluginModules = PANDA_GIT_DROPPED_PLUGINS.fold(productLayout.bundledPluginModules) { modules, dropped ->
       modules.removing(dropped)
     }
     productLayout.buildAllCompatiblePlugins = false
@@ -159,6 +158,20 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
     module("intellij.platform.ide.nonModalWelcomeScreen")
     module("intellij.platform.ide.nonModalWelcomeScreen.frontend")
     module("intellij.platform.ide.nonModalWelcomeScreen.backend")
+  }
+
+  /**
+   * The plugins that come from the Marketplace and ship inside the product.
+   *
+   * A bundled plugin cannot be uninstalled: the plugin manager disables its Uninstall action when the descriptor reports
+   * `isBundled`, so the plugin stays in every installation. That is the reason this list exists rather than a note in the
+   * documentation.
+   *
+   * `Atom Material Icons` replaces the file and UI icons of the platform. The build copies each directory into the
+   * `plugins` folder of the distribution, and the platform loads it like any other bundled plugin.
+   */
+  override fun getAdditionalPluginPaths(context: BuildContext): List<Path> {
+    return listOf(communityHome.resolve("pandagit/bundled-plugins/Atom Material Icons"))
   }
 
   override fun getSystemSelector(appInfo: ApplicationInfoProperties, buildNumber: String): String {

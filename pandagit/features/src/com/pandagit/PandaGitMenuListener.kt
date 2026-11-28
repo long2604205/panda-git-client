@@ -7,6 +7,8 @@ import com.intellij.ide.ui.MainMenuDisplayMode
 import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.customization.CustomActionsSchema
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionStubBase
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.EmptyAction
 import com.intellij.openapi.updateSettings.impl.UpdateSettings
@@ -26,11 +28,69 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     val actionManager = ActionManager.getInstance()
     removeMainMenuGroups(actionManager)
     hideBarActions(actionManager)
+    hideMenuItemActions(actionManager)
     pinOpenProjectToThisWindow()
     removeFindInFiles(actionManager)
     turnOffProjectGradient()
     putMainMenuAboveToolbar()
     turnOffUpdateCheck()
+  }
+
+  /**
+   * Removes the menu entries that PandaGit does not use.
+   *
+   * The File menu carries a row of commands about settings, templates, local history and printing. A Git client reads a
+   * repository, a diff and a commit list, so those rows only push the two commands that matter, Open and Settings,
+   * further down. The View menu loses the lookups and the list of recent files, which belong to an editor session.
+   *
+   * The entries are removed from their parent group, not replaced by id. A leaf action is a `<reference>` in the XML, so
+   * the parent holds a stub and `ActionManager.replaceAction` reaches it. A submenu is a `<group>` declared inline, so
+   * the parent holds the action itself, and a replacement by id would leave that instance in place. Walking the two
+   * menus and removing each match covers both forms.
+   */
+  private fun hideMenuItemActions(actionManager: ActionManager) {
+    var removed = false
+    for (menuId in PRUNED_MENU_IDS) {
+      val menu = actionManager.getAction(menuId) as? ActionGroup ?: continue
+      removed = pruneGroup(menu, actionManager, HIDDEN_MENU_ACTION_IDS) || removed
+    }
+    if (!removed) {
+      return
+    }
+    // The children of a customised group are cached, so the menu bar has to build them again.
+    for (groupId in HIDDEN_MENU_PARENT_GROUP_IDS) {
+      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+    }
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
+  /**
+   * Removes every child of [group] whose id is in [hiddenIds], and walks into the children that stay.
+   *
+   * A group holds either the action itself or a stub, and `DefaultActionGroup.remove` matches both. The walk goes into a
+   * child before deciding, so a target that sits deeper than one level is reached too: `Repair IDE` sits beside the File
+   * menu in the main menu group, and `Next Project Window` sits in the `OpenProjectWindows` group inside the Window
+   * menu.
+   *
+   * @return true when at least one child left the tree.
+   */
+  private fun pruneGroup(group: ActionGroup, actionManager: ActionManager, hiddenIds: Set<String>): Boolean {
+    val defaultGroup = group as? DefaultActionGroup ?: return false
+    var removed = false
+    // `getChildActionsOrStubs` is the untrusted list: it still holds the stubs, so an id lookup cannot miss a child that
+    // the platform has not resolved yet.
+    for (child in defaultGroup.getChildActionsOrStubs().toList()) {
+      val id = if (child is ActionStubBase) child.id else actionManager.getId(child)
+      if (id != null && id in hiddenIds) {
+        defaultGroup.remove(child, actionManager)
+        removed = true
+        continue
+      }
+      if (child is ActionGroup) {
+        removed = pruneGroup(child, actionManager, hiddenIds) || removed
+      }
+    }
+    return removed
   }
 
   /**
@@ -149,6 +209,80 @@ internal class PandaGitMenuListener : AppLifecycleListener {
 
     /** The id of the action that opens the Find in Files panel. */
     const val FIND_IN_FILES_ACTION_ID = "FindInPath"
+
+    /**
+     * The menu entries that PandaGit does not show.
+     *
+     * The File entries describe work on settings, templates, print and the local history of an editor. The View entries
+     * look a symbol up or list the recent files of an editing session. A Git client does none of it.
+     *
+     * `NewElementInMenuGroup` is the id of the "New" submenu. The platform registers it under that name, and the File
+     * menu refers to it from `OpenProjectGroup`, not by a `New` id.
+     */
+    val HIDDEN_MENU_ACTION_IDS: Set<String> = setOf(
+      // File
+      "NewElementInMenuGroup",
+      "RecentProjectListGroup",
+      "\$LRU",
+      "FilePropertiesGroup",
+      "LocalHistory",
+      "SaveAll",
+      "CallSaul",
+      "FileOtherSettingsGroup",
+      "SaveFileAsTemplate",
+      "FileExportGroup",
+      "Print",
+      // View
+      "QuickActions",
+      "RecentLocations",
+      "RecentFiles",
+      "RecentFilesFallback",
+      "RecentChangedFiles",
+      "RecentChangedFilesFallback",
+      "QuickChangeScheme",
+      "EditorBidiTextDirection",
+      // Git
+      "Vcs.Show.Log",
+      // Window
+      "NextProjectWindow",
+      "PreviousProjectWindow",
+      // Help
+      "GotoAction",
+      "HelpTopics",
+      "WhatsNewAction",
+      "OnlineDocAction",
+      "Help.JetBrainsTV",
+      "Help.KeymapReference",
+      "ReportProblem",
+    )
+
+    /**
+     * The menus whose children the prune walks.
+     *
+     * `MainMenu` itself is walked as well: the platform adds `Repair IDE` to the File menu through the main menu group
+     * rather than the File group, so the walk has to reach both.
+     */
+    val PRUNED_MENU_IDS: List<String> = listOf(
+      "MainMenu",
+      "FileMenu",
+      "ViewMenu",
+      "Git.Menu",
+      "WindowMenu",
+      "HelpMenu",
+    )
+
+    /**
+     * The groups whose cached children hold the hidden entries.
+     *
+     * `FileOpenGroup` holds "New" and "Recent Projects", and `ViewMenu` holds the rest. Their customised wrappers keep
+     * the children they built, so those wrappers are the handles to drop that cache.
+     */
+    val HIDDEN_MENU_PARENT_GROUP_IDS = listOf(
+      "FileOpenGroup",
+      "FileMenu",
+      "ViewMenu",
+      "MainMenu",
+    )
 
     /**
      * The menu groups that leave the main menu bar.
