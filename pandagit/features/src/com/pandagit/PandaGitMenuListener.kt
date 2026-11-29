@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionStubBase
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.EmptyAction
+import com.intellij.openapi.actionSystem.EmptyActionGroup
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.keymap.impl.ui.ActionsTreeUtil
 import com.intellij.openapi.updateSettings.impl.UpdateSettings
@@ -34,6 +35,8 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     hideBarActions(actionManager)
     hideToolbarButtons(actionManager)
     hideMenuItemActions(actionManager)
+    hideProjectViewActions(actionManager)
+    keepOnlyFileAndDirectoryInNewMenu(actionManager)
     logToolbarGroups(actionManager)
     refreshBarsAfterStartup()
     pinOpenProjectToThisWindow()
@@ -65,11 +68,15 @@ internal class PandaGitMenuListener : AppLifecycleListener {
    * The record that hides a toolbar button is written at frame creation, before the toolbar of the window is built, so
    * the first build already reads it. This single late pass covers the case where the window is built first and the
    * plugin registers its action afterwards. The log line is the only evidence a headless build can give.
+   *
+   * The "New" submenu is rebuilt in the same pass, because its rows arrive from plugins that load after the frame.
    */
   private fun refreshBarsAfterStartup() {
     Alarm(Alarm.ThreadToUse.SWING_THREAD, null).addRequest(Runnable {
+      val actionManager = ActionManager.getInstance()
+      keepOnlyFileAndDirectoryInNewMenu(actionManager)
       CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
-      logToolbarGroups(ActionManager.getInstance())
+      logToolbarGroups(actionManager)
     }, REFRESH_DELAY_MILLIS)
   }
 
@@ -304,6 +311,88 @@ internal class PandaGitMenuListener : AppLifecycleListener {
   }
 
   /**
+   * Removes the editor commands from the Project view context menu.
+   *
+   * PandaGit shows a file tree beside a diff and a commit list. The Project view popup still offers the commands of a
+   * full IDE: a usage search, a text replacement across the tree, an inspection run, a code reformat, an import
+   * optimisation, a cache repair, and the root marks of a build model. None of them has a result in a repository this
+   * product only reads.
+   *
+   * Three kinds of entry need three kinds of handling. A plain action is removed from its parent group. A group that
+   * builds its children on every update, or that carries a shortcut a user can still press, has its registration
+   * replaced. The "New" submenu keeps only two rows, so its whole child list is replaced.
+   */
+  private fun hideProjectViewActions(actionManager: ActionManager) {
+    var changed = false
+    for (groupId in PROJECT_VIEW_MENU_IDS) {
+      val group = actionManager.getAction(groupId) as? ActionGroup ?: continue
+      changed = pruneGroup(group, actionManager, HIDDEN_PROJECT_VIEW_ACTION_IDS) || changed
+    }
+    // A group is replaced by `EmptyActionGroup`, not by `EmptyAction`: the manager refuses to swap a group for a plain
+    // action and logs an error instead, which is why the entry stayed in the menu.
+    for (actionId in HIDDEN_PROJECT_VIEW_GROUP_IDS) {
+      val existing = actionManager.getAction(actionId)
+      if (existing == null || existing is EmptyActionGroup) {
+        continue
+      }
+      actionManager.replaceAction(actionId, EmptyActionGroup())
+      changed = true
+    }
+    // `ReplaceInPath` and `NewScratchFile` are replaced rather than removed from the group. A shortcut is registered
+    // against the action, not the menu row, so a removed row would leave the dialog one keystroke away. The replacement
+    // takes both: the row draws nothing, and the shortcut resolves to an action that does nothing.
+    for (actionId in REPLACED_PROJECT_VIEW_ACTION_IDS) {
+      val existing = actionManager.getAction(actionId)
+      if (existing == null || existing is EmptyAction) {
+        continue
+      }
+      actionManager.replaceAction(actionId, EmptyAction())
+      changed = true
+    }
+    if (!changed) {
+      return
+    }
+    // A customised group caches the children it built, so the popup would keep drawing the old rows.
+    for (groupId in PROJECT_VIEW_MENU_IDS + PROJECT_VIEW_PARENT_GROUP_IDS + NEW_MENU_PARENT_GROUP_IDS) {
+      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+    }
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
+  /**
+   * Leaves only "File" and "Directory" in the "New" submenu.
+   *
+   * The submenu collects every file type the IDE can create, and a plugin that registers a template adds another row.
+   * A Git client creates no source file, so the list reads as a menu of things that do not belong to it.
+   *
+   * The group is rebuilt instead of walked, because the rows arrive from three sources at once: a static XML list, a
+   * template registry, and plugins that add their own row. The rebuild runs late, after the plugins have registered.
+   */
+  private fun keepOnlyFileAndDirectoryInNewMenu(actionManager: ActionManager) {
+    val group = actionManager.getAction(NEW_MENU_ID) as? DefaultActionGroup ?: return
+    val kept = NEW_MENU_KEPT_ACTION_IDS.mapNotNull { actionManager.getAction(it) }
+    if (group.getChildActionsOrStubs().size == kept.size && group.getChildActionsOrStubs().contentEquals(kept.toTypedArray())) {
+      return
+    }
+    group.removeAll()
+    for (action in kept) {
+      group.add(action)
+    }
+    for (actionId in NEW_MENU_REPLACED_ACTION_IDS) {
+      val existing = actionManager.getAction(actionId)
+      if (existing == null || existing is EmptyAction) {
+        continue
+      }
+      actionManager.replaceAction(actionId, EmptyAction())
+    }
+    // The "New" submenu is reached through the weighing wrapper, which builds its children itself.
+    for (groupId in NEW_MENU_PARENT_GROUP_IDS + PROJECT_VIEW_MENU_IDS) {
+      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+    }
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
+  /**
    * Replaces a toolbar entry with [EmptyAction], which the toolbar never draws.
    *
    * `NewUiRunWidget` is a group, not a plain action: its children are built on every update, so removing it from the
@@ -423,6 +512,108 @@ internal class PandaGitMenuListener : AppLifecycleListener {
      */
     val HIDDEN_TOOLBAR_BUTTONS: List<Triple<String, String, String>> = listOf(
       Triple("MainToolbarRight", "Right", "AtomFileIcons.OldToolbar"),
+    )
+
+    /**
+     * The entries of the Project view context menu that PandaGit does not show.
+     *
+     * `FindUsages` searches a symbol table, `InspectCode` runs an inspection, `ReformatCode` and `OptimizeImports`
+     * restyle source that this product never edits, and `MarkRootGroup` sets the root marks of a build model. A Git
+     * client reads a diff, so none of them has a result. `ReplaceInPath` is handled beside this list, because its
+     * shortcut goes with it.
+     *
+     * `ProjectViewPopupMenuModifyGroup` holds three of the ids, and the popup reaches them one level down, so the walk
+     * goes into the submenu.
+     */
+    val HIDDEN_PROJECT_VIEW_ACTION_IDS: Set<String> = setOf(
+      "FindUsages",
+      "InspectCode",
+      "ReformatCode",
+      "OptimizeImports",
+      "MarkRootGroup",
+      // "Associate with File Type..." sits at the top of the popup, beside "New".
+      "AssociateWithFileType",
+      // "Override File Type" sits in `MarkFileAs`, which the popup reaches through the modify group.
+      "OverrideFileTypeAction",
+      "ReverteOverrideFileTypeAction",
+    )
+
+    /**
+     * The "New" submenu, which keeps only the two rows of a file tree.
+     *
+     * `NewFile` opens an empty file and `NewDir` opens a directory. Every other row creates a kind of source file that a
+     * Git client never writes, so the two stay and the rest go.
+     */
+    const val NEW_MENU_ID = "NewGroup"
+
+    /** The rows of the "New" submenu that stay. */
+    val NEW_MENU_KEPT_ACTION_IDS: List<String> = listOf(
+      "NewFile",
+      "NewDir",
+    )
+
+    /**
+     * The "New" rows whose shortcut goes with them.
+     *
+     * `NewScratchFile` is the only row with a shortcut of its own: `Ctrl+Alt+Shift+Insert`. The row leaves with the
+     * rebuild above, and the replacement makes the shortcut reach nothing.
+     */
+    val NEW_MENU_REPLACED_ACTION_IDS: List<String> = listOf(
+      "NewScratchFile",
+    )
+
+    /**
+     * The groups that hold a cached copy of the "New" submenu.
+     *
+     * `WeighingNewGroup` is the wrapper the popup actually shows. It reads the children of `NewGroup` on every update,
+     * so it has to drop its cache when that list changes.
+     */
+    val NEW_MENU_PARENT_GROUP_IDS: List<String> = listOf(
+      "WeighingNewGroup",
+    )
+
+    /**
+     * The Project view entries that are groups with built children.
+     *
+     * `CacheRecovery` draws `Repair IDE on File` from its own `getChildren`, so the child it returns is new on every
+     * update and a walk cannot remove it. The registration is replaced instead, and the whole entry leaves the menu.
+     */
+    val HIDDEN_PROJECT_VIEW_GROUP_IDS: List<String> = listOf(
+      "CacheRecovery",
+    )
+
+    /**
+     * The groups the Project view walk covers.
+     *
+     * `ProjectViewPopupMenu` holds the plain actions and the "Cache Recovery" entry, and
+     * `ProjectViewPopupMenuModifyGroup` holds Reformat, Optimize Imports and Delete. `ProjectViewPopupMenuSettingsGroup`
+     * holds `MarkRootGroup`.
+     */
+    val PROJECT_VIEW_MENU_IDS: List<String> = listOf(
+      "ProjectViewPopupMenu",
+      "ProjectViewPopupMenuModifyGroup",
+      "ProjectViewPopupMenuSettingsGroup",
+    )
+
+    /**
+     * The groups that hold a cached copy of the Project view popup.
+     *
+     * `ScopeViewPopupMenu` refers to `ProjectViewPopupMenu`, and the navigation bar builds from the same source. Each
+     * wrapper keeps the children it built, so all of them drop that cache when a row is removed.
+     */
+    val PROJECT_VIEW_PARENT_GROUP_IDS: List<String> = listOf(
+      "ScopeViewPopupMenu",
+      "NavbarPopupMenu",
+    )
+
+    /**
+     * The actions whose row goes, and whose shortcut goes with it.
+     *
+     * Only `ReplaceInPath` is listed. Its `Ctrl+Shift+R` is bound to the action itself, so a removed row would leave
+     * the replace dialog one keystroke away. The registration is replaced, which takes both the row and the shortcut.
+     */
+    val REPLACED_PROJECT_VIEW_ACTION_IDS: List<String> = listOf(
+      "ReplaceInPath",
     )
 
     /**
