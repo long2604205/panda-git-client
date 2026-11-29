@@ -39,12 +39,13 @@ private val PANDA_GIT_DROPPED_PLUGINS: List<String> = listOf(
   // Languages a Git client does not edit.
   // `intellij.json` and `intellij.yaml` stay: the GitHub and GitLab plugins parse their API payloads with them.
   // `intellij.textmate.plugin` stays: it is the syntax highlighter for files no bundled language parser claims.
+  // `intellij.html.tools` stays: it adds the inspections and the symbol navigation of an HTML file, and a diff of a
+  // web page reads better with them. The HTML parser itself lives in `intellij.xml`, which every product ships.
   "intellij.groovy",
   "intellij.groovy.scripting",
   "intellij.groovy.live.templates",
   "intellij.properties",
   "intellij.toml",
-  "intellij.html.tools",
   "intellij.configurationScript",
   "intellij.markdown",
   "intellij.mermaid",

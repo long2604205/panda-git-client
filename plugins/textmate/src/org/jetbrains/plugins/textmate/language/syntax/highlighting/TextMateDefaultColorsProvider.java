@@ -62,6 +62,34 @@ public final class TextMateDefaultColorsProvider {
     Map.entry("support.function", DefaultLanguageHighlighterColors.FUNCTION_CALL),
     Map.entry("support.type", DefaultLanguageHighlighterColors.PREDEFINED_SYMBOL),
     Map.entry("meta.tag", DefaultLanguageHighlighterColors.METADATA),
+    // CSS and the style blocks of a Vue or an HTML file use scopes that no other language shares. Without a rule here
+    // they fall through to `HighlighterColors.TEXT`, which paints them with the plain text colour: a stylesheet then
+    // reads as one colour with a few coloured spots.
+    Map.entry("support.type.property-name", DefaultLanguageHighlighterColors.INSTANCE_FIELD),
+    Map.entry("meta.property-name", DefaultLanguageHighlighterColors.INSTANCE_FIELD),
+    Map.entry("support.constant.property-value", DefaultLanguageHighlighterColors.CONSTANT),
+    Map.entry("keyword.other.unit", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.color", DefaultLanguageHighlighterColors.CONSTANT),
+    Map.entry("constant.other.rgb-value", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.hsl-value", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.angle", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.time", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.frequency", DefaultLanguageHighlighterColors.NUMBER),
+    Map.entry("constant.other.resolution", DefaultLanguageHighlighterColors.NUMBER),
+    // Selectors: an element selector, a class, an id and a pseudo-class each read as a different kind of name.
+    Map.entry("entity.name.tag", DefaultLanguageHighlighterColors.MARKUP_TAG),
+    Map.entry("entity.other.attribute-name.class", DefaultLanguageHighlighterColors.MARKUP_ATTRIBUTE),
+    Map.entry("entity.other.attribute-name.id", DefaultLanguageHighlighterColors.MARKUP_ATTRIBUTE),
+    Map.entry("entity.other.attribute-name.pseudo-class", DefaultLanguageHighlighterColors.METADATA),
+    Map.entry("entity.other.attribute-name.pseudo-element", DefaultLanguageHighlighterColors.METADATA),
+    Map.entry("entity.other.attribute-name.parent-selector", DefaultLanguageHighlighterColors.MARKUP_ATTRIBUTE),
+    // A Vue or an HTML file embeds a stylesheet under `meta.embedded.block.css`, and a script under the same prefix.
+    // The prefix is stripped before the rule lookup, so the entries above cover the inner scope.
+    Map.entry("meta.embedded", DefaultLanguageHighlighterColors.TEMPLATE_LANGUAGE_COLOR),
+    Map.entry("meta.property-value", DefaultLanguageHighlighterColors.STRING),
+    Map.entry("punctuation.separator", DefaultLanguageHighlighterColors.DOT),
+    Map.entry("punctuation.terminator", DefaultLanguageHighlighterColors.DOT),
+    Map.entry("punctuation.section.property-list", DefaultLanguageHighlighterColors.BRACES),
     Map.entry("text source", DefaultLanguageHighlighterColors.TEMPLATE_LANGUAGE_COLOR)
   );
 

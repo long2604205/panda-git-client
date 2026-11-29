@@ -41,6 +41,23 @@ public final class TextMateTheme {
     put("meta.import.java storage.modifier.import.java", DefaultLanguageHighlighterColors.IDENTIFIER);
     put("punctuation.definition.string.begin.java", DefaultLanguageHighlighterColors.STRING);
     put("punctuation.definition.string.end.java", DefaultLanguageHighlighterColors.STRING);
+
+    // CSS, and the style block of a Vue or an HTML file.
+    //
+    // The older entries for these scopes lived in `EXTENSIONS_MAPPING`, which names a colour key such as
+    // `CSS.PROPERTY_NAME`. No shipped scheme defines that key, and `TextAttributesKey.find` creates an empty one when it
+    // is missing, so the text fell back to the plain colour of the editor: a stylesheet read as one colour with a few
+    // coloured spots. These entries point at keys every scheme defines.
+    put("support.type.property-name", DefaultLanguageHighlighterColors.INSTANCE_FIELD);
+    put("meta.property-name", DefaultLanguageHighlighterColors.INSTANCE_FIELD);
+    put("support.constant.property-value", DefaultLanguageHighlighterColors.CONSTANT);
+    put("meta.property-value.css", DefaultLanguageHighlighterColors.STRING);
+    put("entity.name.tag.css", DefaultLanguageHighlighterColors.MARKUP_TAG);
+    put("entity.other.attribute-name.class.css", DefaultLanguageHighlighterColors.MARKUP_ATTRIBUTE);
+    put("constant.numeric.css", DefaultLanguageHighlighterColors.NUMBER);
+    put("support.function.misc.css", DefaultLanguageHighlighterColors.FUNCTION_CALL);
+    put("variable.parameter.misc.css", DefaultLanguageHighlighterColors.STRING);
+    put("keyword.other.unit", DefaultLanguageHighlighterColors.NUMBER);
   }};
 
   private static final Map<CharSequence, CharSequence> EXTENSIONS_MAPPING = new HashMap<>() {{
@@ -54,28 +71,22 @@ public final class TextMateTheme {
     // PyHighlighter
     put("entity.name.function.decorator", "PY.DECORATOR");
 
-    // CSS
-    put("entity.other.attribute-name.class.css", "CSS.IDENT");
-    put("comment.block.css", "CSS.COMMENT");
-    put("support.type.property-name", "CSS.PROPERTY_NAME");
-    put("meta.property-value.css", "CSS.PROPERTY_VALUE");
-    put("entity.name.tag.css", "CSS.TAG_NAME");
-    put("constant.numeric.css", "CSS.NUMBER");
-    put("support.function.misc.css", "CSS.FUNCTION");
-    put("variable.parameter.misc.css", "CSS.URL");
+    // CSS. The `CSS.*` colour keys this block used to name do not exist in any shipped scheme, and
+    // `TextAttributesKey.find` answers a key with no attributes for a name it does not know, so the text fell back to
+    // the plain editor colour. Every scope of a stylesheet is listed in `EXTENSIONS_KEY_MAPPING` now, against a default
+    // key that every scheme defines. `CSS.COLOR`, `CSS.IMPORTANT` and `CSS.URL` do exist, so they stay.
 
     // LESS
     put("variable.other.less", "LESS_VARIABLE");
     put("source.css.less", "LESS_JS_CODE_DELIM");
     put("source.js.embedded.less", "LESS_INJECTED_CODE");
 
-    // SASS
+    // SASS. `SASS_PROPERTY_NAME`, `SASS_TAG_NAME` and `SASS_FUNCTION` are not defined by a shipped scheme, so those
+    // three scopes fall back to the plain colour too. The property name and the tag go through the CSS entries above,
+    // which cover the same selectors.
     put("variable.parameter.sass", "SASS_VARIABLE");
     put("string.quoted.double.css", "SASS_STRING");
     put("keyword.control.at-rule.css", "SASS_KEYWORD");
-    put("support.type.property-name.css", "SASS_PROPERTY_NAME");
-    put("meta.selector.css entity.name.tag", "SASS_TAG_NAME");
-    put("support.constant.property-value.css", "SASS_FUNCTION");
     put("entity.other.attribute-name.tag", "SASS_MIXIN");
 
     // JS
