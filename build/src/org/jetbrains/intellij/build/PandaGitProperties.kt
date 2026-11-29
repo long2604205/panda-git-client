@@ -189,6 +189,10 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
       fullName { "PandaGit" }
       installDirNameHandler { "PandaGit" }
       uninstallFeedbackUrl { null }
+      // The community installer puts the product under the vendor folder: `Program Files\JetBrains\...`, and it names
+      // the Start Menu folder after the vendor too. This product is the only one its vendor ships, so both take the
+      // product name. The vendor name stays in the registry key, where a second product would need it.
+      customNsiConfigurationFiles = listOf("pandagit/nsis/idea.nsi")
     }
 
   override fun createLinuxCustomizer(projectHome: Path): LinuxDistributionCustomizer =
