@@ -19,6 +19,12 @@ internal object PandaGitBuildTarget {
       if (OsFamily.currentOs == OsFamily.MACOS) {
         buildStepsToSkip += BuildOptions.WINDOWS_EXE_INSTALLER_STEP
       }
+      // The distribution is a release build, so the About dialog must not say "SNAPSHOT".
+      //
+      // `build.txt` keeps the `.SNAPSHOT` suffix because the build script rejects a file without it: the suffix is how
+      // the platform tells a snapshot build number from a release one. The override here changes only what the build
+      // stamps into `IdeaApplicationInfo.xml`, and the About dialog reads the number from there.
+      buildNumber = "263.7307"
     }
     BuildLifetime().use { lifetime ->
       val communityRoot = COMMUNITY_ROOT.communityRoot

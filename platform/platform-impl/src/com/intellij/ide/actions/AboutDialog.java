@@ -254,14 +254,15 @@ public final class AboutDialog extends DialogWrapper {
     box.add(openSourceSoftware);
 
     var year = Integer.toString(LocalDate.now().getYear());
-    var copyright = hyperlinkLabel(IdeBundle.message("about.box.copyright", appInfo.getCopyrightStart(), year, appInfo.getCompanyName()));
-    copyright.addHyperlinkListener(new HyperlinkAdapter() {
-      @Override
-      protected void hyperlinkActivated(@NotNull HyperlinkEvent e) {
-        BrowserUtil.browse(appInfo.getCompanyURL());
-      }
-    });
-    box.add(copyright);
+    // The copyright line stays blue, because the colour comes from the `<hyperlink>` tag of the message, but it does
+    // not open anything. The company URL points at the JetBrains site, and this product is not published by JetBrains.
+    // A label with no listener keeps the colour and answers no click.
+    //
+    // A first year equal to the current one reads as "2026–2026", so the single-year wording is used instead.
+    var copyrightText = appInfo.getCopyrightStart().equals(year)
+                       ? IdeBundle.message("about.box.copyright.single.year", year, appInfo.getCompanyName())
+                       : IdeBundle.message("about.box.copyright", appInfo.getCopyrightStart(), year, appInfo.getCompanyName());
+    box.add(hyperlinkLabel(copyrightText));
     addEmptyLine(box);
 
     return box;

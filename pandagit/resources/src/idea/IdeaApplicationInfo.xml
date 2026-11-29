@@ -3,7 +3,11 @@
      `com.intellij.java.ide`, and the bootstrap rejects an installation that lacks them. -->
 <component xmlns="http://jetbrains.org/intellij/schema/application-info">
   <version major="2026" minor="3" eap="false"/>
-  <company name="JetBrains s.r.o." url="https://www.jetbrains.com"/>
+  <!-- The company name is what the About dialog shows as the copyright holder. `shortName` stays "JetBrains",
+       because the platform derives the bundled consent file name from it and ships only `consents.json`. A different
+       short name makes the IDE look for `consents-Lion Wilson.json`, which does not exist, and the settings dialog
+       fails while it loads the consent list. -->
+  <company name="Lion Wilson" shortName="JetBrains" url="https://www.jetbrains.com" copyrightStart="2026"/>
   <build number="PG-__BUILD__" date="__BUILD_DATE__" majorReleaseDate="20261105"/>
   <logo url="/idea_community_logo.png"/>
   <icon svg="/idea-ce.svg" svg-small="/idea-ce_16.svg"/>

@@ -6,6 +6,7 @@ import org.jetbrains.intellij.build.productLayout.CommunityModuleSets
 import org.jetbrains.intellij.build.productLayout.CommunityProductFragments
 import org.jetbrains.intellij.build.productLayout.ProductModulesContentSpec
 import org.jetbrains.intellij.build.productLayout.productModules
+import kotlinx.collections.immutable.persistentListOf
 import java.nio.file.Path
 
 /**
@@ -118,6 +119,11 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
       "-Xms" to "128m",
       "-Xmx" to "768m",
     )
+    // A Git client installs no settings to import. The first launch normally opens a wizard that offers to copy settings
+    // from another IDE or from Visual Studio Code, and this product has no editor settings to carry over.
+    // `intellij.startup.wizard=false` is the switch that `InitialConfigImportState.isStartupWizardEnabled` reads, and it
+    // is a system property, so it belongs in the vmoptions file of the distribution.
+    additionalVmOptions = persistentListOf("-Dintellij.startup.wizard=false")
   }
 
   /**
@@ -174,6 +180,14 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
     return listOf(communityHome.resolve("pandagit/bundled-plugins/Atom Material Icons"))
   }
 
+  /**
+   * A Git client installs no settings to import.
+   *
+   * The first launch normally opens a wizard that offers to copy settings from another IDE or from Visual Studio Code.
+   * PandaGit has no editor settings to carry over, and the wizard asks about keymaps and plugins of a product this one
+   * does not ship. `intellij.startup.wizard=false` is the switch that `InitialConfigImportState.isStartupWizardEnabled`
+   * reads, and it is a system property, so it belongs in the vmoptions file of the distribution.
+   */
   override fun getSystemSelector(appInfo: ApplicationInfoProperties, buildNumber: String): String {
     return "PandaGit${appInfo.majorVersion}.${appInfo.minorVersionMainPart}"
   }

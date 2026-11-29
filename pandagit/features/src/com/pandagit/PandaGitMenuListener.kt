@@ -39,6 +39,7 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     hideProjectViewActions(actionManager)
     keepOnlyFileAndDirectoryInNewMenu(actionManager)
     hideWelcomeScreenEntries()
+    removeWelcomeCopyButton()
     logToolbarGroups(actionManager)
     refreshBarsAfterStartup()
     pinOpenProjectToThisWindow()
@@ -358,6 +359,52 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
     }
     CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
+  /**
+   * Removes the copy button that sits beside the product name on the welcome screen.
+   *
+   * The button copies the build information to the clipboard, and the About dialog already has "Copy and Close". On a
+   * Git client the logo strip is small, and a second copy action beside the name reads as a second way to do a thing
+   * the About dialog already offers.
+   *
+   * The button is created inside `WelcomeScreenComponentFactory.createSmallLogo`, so it is removed from the panel after
+   * the welcome frame is built. A `ComponentListener` waits for the frame to appear, because the panel does not exist
+   * when this listener runs.
+   */
+  private fun removeWelcomeCopyButton() {
+    val frame = com.intellij.openapi.wm.WindowManager.getInstance().findVisibleFrame() ?: return
+    frame.addComponentListener(object : java.awt.event.ComponentAdapter() {
+      override fun componentShown(e: java.awt.event.ComponentEvent?) {
+        removeCopyButtonsFrom(frame)
+        frame.removeComponentListener(this)
+      }
+    })
+    // The frame can already be showing when this runs.
+    removeCopyButtonsFrom(frame)
+  }
+
+  /** Walks the welcome frame and takes out the copy button of the logo strip. */
+  private fun removeCopyButtonsFrom(container: java.awt.Container) {
+    for (component in container.components) {
+      // The button is an `ActionLink` of width 16 that holds a copy icon. Its own tooltip names the action it runs.
+      if (component is com.intellij.ui.components.ActionLink) {
+        // The tooltip is the localized text of `welcome.screen.copy.about.action.text`, so it is read from the bundle.
+        val expected = com.intellij.ide.IdeBundle.message("welcome.screen.copy.about.action.text")
+        if (component.toolTipText == expected) {
+          val parent = component.parent
+          if (parent is javax.swing.JComponent) {
+            parent.remove(component)
+            parent.revalidate()
+            parent.repaint()
+          }
+          continue
+        }
+      }
+      if (component is java.awt.Container) {
+        removeCopyButtonsFrom(component)
+      }
+    }
   }
 
   private fun removeMainMenuGroups(actionManager: ActionManager) {
