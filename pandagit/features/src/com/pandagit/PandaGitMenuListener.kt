@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.EmptyActionGroup
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.keymap.impl.ui.ActionsTreeUtil
 import com.intellij.openapi.updateSettings.impl.UpdateSettings
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.util.Alarm
 
 /**
@@ -37,6 +38,7 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     hideMenuItemActions(actionManager)
     hideProjectViewActions(actionManager)
     keepOnlyFileAndDirectoryInNewMenu(actionManager)
+    hideWelcomeScreenEntries()
     logToolbarGroups(actionManager)
     refreshBarsAfterStartup()
     pinOpenProjectToThisWindow()
@@ -44,6 +46,22 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     turnOffProjectGradient()
     putMainMenuAboveToolbar()
     turnOffUpdateCheck()
+    turnOffEditorEmptyTextHints()
+  }
+
+  /**
+   * Replaces the shortcut hints of an empty editor with a greeting.
+   *
+   * A project opens before the first file does, so the editor area is empty and the platform paints a list of editing
+   * shortcuts there: Go to File, Recent Files, Navigation Bar, and the hint about dropping files. PandaGit opens on a
+   * repository, a branch tree and a commit list, so every one of those shortcuts names something the product does not
+   * show.
+   *
+   * `editor.paint.empty.text` is the switch the painter reads before it draws. Once it is off, the editor area stays
+   * blank, and [PandaGitWelcomeText] paints the greeting in its place.
+   */
+  private fun turnOffEditorEmptyTextHints() {
+    Registry.get("editor.paint.empty.text").setValue(false)
   }
 
   /**
@@ -302,6 +320,46 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
   }
 
+  /**
+   * Removes the welcome screen entries that a Git client does not use.
+   *
+   * The welcome screen offers a "New Project" wizard and a "Learn" tab of tutorials. PandaGit opens one repository at a
+   * time, and its empty screen greets the user instead of teaching the editor. Both are extension points, so the
+   * registration goes rather than the button: the tab is created from a factory, and the wizard button is a group that a
+   * customization module adds.
+   */
+  private fun hideWelcomeScreenEntries() {
+    // The tab is unregistered by its class, which avoids building the tab only to throw it away.
+    val factoryPoint =
+      com.intellij.openapi.extensions.ExtensionPointName<com.intellij.openapi.wm.WelcomeTabFactory>(
+        "com.intellij.welcomeTabFactory",
+      ).point
+    val learnFactory = factoryPoint.extensionList.firstOrNull { it.javaClass.name == LEARN_TAB_FACTORY_CLASS }
+    if (learnFactory != null) {
+      factoryPoint.unregisterExtension(learnFactory.javaClass)
+      LOG.info("PandaGit removed the Learn tab of the welcome screen")
+    }
+    // The "New Project" button is the group `WelcomeScreen.DefaultNewProjectActionGroup`. Its registration is what the
+    // quick start strip reads, so replacing the group leaves the strip with Open and Clone only.
+    val actionManager = ActionManager.getInstance()
+    for (actionId in WELCOME_SCREEN_REMOVED_ACTION_IDS) {
+      val existing = actionManager.getAction(actionId)
+      if (existing == null) {
+        continue
+      }
+      if (existing is ActionGroup) {
+        actionManager.replaceAction(actionId, EmptyActionGroup())
+      }
+      else {
+        actionManager.replaceAction(actionId, EmptyAction())
+      }
+    }
+    for (groupId in WELCOME_SCREEN_GROUP_IDS) {
+      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+    }
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
   private fun removeMainMenuGroups(actionManager: ActionManager) {
     val mainMenu = actionManager.getAction(MAIN_MENU_ID) as? DefaultActionGroup ?: return
     for (groupId in REMOVED_MENU_IDS) {
@@ -447,6 +505,27 @@ internal class PandaGitMenuListener : AppLifecycleListener {
 
     /** The id of the action that opens the Find in Files panel. */
     const val FIND_IN_FILES_ACTION_ID = "FindInPath"
+
+    /** The class of the factory that builds the Learn tab of the classic welcome screen. */
+    const val LEARN_TAB_FACTORY_CLASS = "com.intellij.openapi.wm.impl.welcomeScreen.LearnIdeTabFactory"
+
+    /**
+     * The welcome screen entries that PandaGit does not show.
+     *
+     * `WelcomeScreen.DefaultNewProjectActionGroup` is the toolbar button, and `WelcomeScreen.DefaultNewProjectAction` is
+     * the tile of the empty state. Both open a wizard that builds a project from a template of a full IDE.
+     */
+    val WELCOME_SCREEN_REMOVED_ACTION_IDS: List<String> = listOf(
+      "WelcomeScreen.DefaultNewProjectActionGroup",
+      "WelcomeScreen.DefaultNewProjectAction",
+    )
+
+    /** The groups that cache the quick start strip of the welcome screen. */
+    val WELCOME_SCREEN_GROUP_IDS: List<String> = listOf(
+      "WelcomeScreen.QuickStart",
+      "WelcomeScreen.QuickStart.EmptyState",
+      "WelcomeScreen.QuickStart.ProjectsState",
+    )
 
     /**
      * The menu entries that PandaGit does not show.
