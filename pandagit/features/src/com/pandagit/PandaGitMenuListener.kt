@@ -51,15 +51,15 @@ internal class PandaGitMenuListener : AppLifecycleListener {
   }
 
   /**
-   * Replaces the shortcut hints of an empty editor with a greeting.
+   * Stops the platform from painting the editing shortcuts of an empty editor area.
    *
    * A project opens before the first file does, so the editor area is empty and the platform paints a list of editing
    * shortcuts there: Go to File, Recent Files, Navigation Bar, and the hint about dropping files. PandaGit opens on a
    * repository, a branch tree and a commit list, so every one of those shortcuts names something the product does not
    * show.
    *
-   * `editor.paint.empty.text` is the switch the painter reads before it draws. Once it is off, the editor area stays
-   * blank, and [PandaGitWelcomeText] paints the greeting in its place.
+   * `editor.paint.empty.text` is the switch the painter reads before it draws. With the switch off the area shows the
+   * background of the theme and nothing else.
    */
   private fun turnOffEditorEmptyTextHints() {
     Registry.get("editor.paint.empty.text").setValue(false)
