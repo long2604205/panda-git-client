@@ -38,6 +38,7 @@ internal class PandaGitMenuListener : AppLifecycleListener {
     hideMenuItemActions(actionManager)
     hideProjectViewActions(actionManager)
     keepOnlyFileAndDirectoryInNewMenu(actionManager)
+    hideLogToolbarButtons(actionManager)
     hideWelcomeScreenEntries()
     removeWelcomeCopyButton()
     logToolbarGroups(actionManager)
@@ -85,18 +86,24 @@ internal class PandaGitMenuListener : AppLifecycleListener {
    * Makes the bars read their groups again once the window is up, and logs the result.
    *
    * The record that hides a toolbar button is written at frame creation, before the toolbar of the window is built, so
-   * the first build already reads it. This single late pass covers the case where the window is built first and the
-   * plugin registers its action afterwards. The log line is the only evidence a headless build can give.
+   * the first build already reads it. This late pass covers the case where the window is built first and the plugin
+   * registers its action afterwards. The log line is the only evidence a headless build can give.
    *
-   * The "New" submenu is rebuilt in the same pass, because its rows arrive from plugins that load after the frame.
+   * The "New" submenu is rebuilt in the same pass, because its rows arrive from plugins that load after the frame. The
+   * log toolbar is walked again too: its frame is created when the log tab opens, which is later than the frame of the
+   * window, so a walk at startup reaches a group that the log has not read yet.
    */
-  private fun refreshBarsAfterStartup() {
+  private fun refreshBarsAfterStartup(attemptsLeft: Int = LOG_TOOLBAR_PRUNE_ATTEMPTS) {
     Alarm(Alarm.ThreadToUse.SWING_THREAD, null).addRequest(Runnable {
       val actionManager = ActionManager.getInstance()
       keepOnlyFileAndDirectoryInNewMenu(actionManager)
+      hideLogToolbarButtons(actionManager)
       CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
       logToolbarGroups(actionManager)
-    }, REFRESH_DELAY_MILLIS)
+      if (attemptsLeft > 1) {
+        refreshBarsAfterStartup(attemptsLeft - 1)
+      }
+    }, if (attemptsLeft == LOG_TOOLBAR_PRUNE_ATTEMPTS) REFRESH_DELAY_MILLIS else PRUNE_DELAY_MILLIS)
   }
 
   /**
@@ -465,6 +472,28 @@ internal class PandaGitMenuListener : AppLifecycleListener {
   }
 
   /**
+   * Removes the button that opens another log in an editor tab.
+   *
+   * The log of this product is a pinned tab that the user cannot close, and a second tab of the same history would
+   * repeat the branch tree beside it. The button sits in `Vcs.Log.Toolbar.Internal`, a group the log toolbar reads on
+   * every update.
+   */
+  private fun hideLogToolbarButtons(actionManager: ActionManager) {
+    var changed = false
+    for (groupId in LOG_TOOLBAR_GROUP_IDS) {
+      val group = actionManager.getAction(groupId) as? ActionGroup ?: continue
+      changed = pruneGroup(group, actionManager, HIDDEN_LOG_TOOLBAR_ACTION_IDS) || changed
+    }
+    if (!changed) {
+      return
+    }
+    for (groupId in LOG_TOOLBAR_GROUP_IDS) {
+      CustomActionsSchema.getInstance().invalidateCustomizedActionGroup(groupId)
+    }
+    CustomActionsSchema.getInstance().setCustomizationSchemaForCurrentProjects()
+  }
+
+  /**
    * Leaves only "File" and "Directory" in the "New" submenu.
    *
    * The submenu collects every file type the IDE can create, and a plugin that registers a template adds another row.
@@ -546,6 +575,14 @@ internal class PandaGitMenuListener : AppLifecycleListener {
 
     /** How long to wait before the single late pass that covers a late plugin load. */
     const val REFRESH_DELAY_MILLIS: Int = 3_000
+
+    /**
+     * How many times the log toolbar is walked after the window is up.
+     *
+     * The log frame is built when the log tab opens, and the tab restores at a different moment on each start. A walk
+     * that runs before the frame reaches a group the log has not read, so the walk repeats for a short while.
+     */
+    const val LOG_TOOLBAR_PRUNE_ATTEMPTS: Int = 8
 
     /** A position past the end of any toolbar, so a place-based match removes nothing. */
     const val UNKNOWN_POSITION: Int = 10_000
@@ -706,6 +743,28 @@ internal class PandaGitMenuListener : AppLifecycleListener {
      */
     val HIDDEN_PROJECT_VIEW_GROUP_IDS: List<String> = listOf(
       "CacheRecovery",
+    )
+
+    /**
+     * The log toolbar entries that PandaGit does not show.
+     *
+     * `Vcs.Log.OpenAnotherTabInEditor` draws the "Open New Git Log Editor Tab" button. The log of this product is a
+     * pinned tab, and a second tab of the same history repeats the branch tree beside it.
+     */
+    val HIDDEN_LOG_TOOLBAR_ACTION_IDS: Set<String> = setOf(
+      "Vcs.Log.OpenAnotherTabInEditor",
+    )
+
+    /**
+     * The log groups the toolbar walk covers.
+     *
+     * `Vcs.Log.Toolbar.Internal` holds the button, and `Vcs.Log.Toolbar.RightCorner` is the strip that the log window
+     * builds its controls from.
+     */
+    val LOG_TOOLBAR_GROUP_IDS: List<String> = listOf(
+      "Vcs.Log.Toolbar.Internal",
+      "Vcs.Log.Toolbar.RightCorner",
+      "Vcs.Log.Toolbar",
     )
 
     /**

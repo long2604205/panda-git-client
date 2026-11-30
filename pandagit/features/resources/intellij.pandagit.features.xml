@@ -40,6 +40,7 @@
     <virtualFilePreCloseCheck implementation="com.pandagit.branch.PandaGitLogTabCloseGuard" />
     <editorTabTitleProvider implementation="com.pandagit.branch.PandaGitLogTabTitleProvider" order="first" />
     <fileIconProvider implementation="com.pandagit.branch.PandaGitLogFileIconProvider" order="first" />
+    <projectOpenProcessor implementation="com.pandagit.repository.PandaGitRepositoryOpenProcessor" order="first" />
   </extensions>
   <applicationListeners>
     <listener class="com.pandagit.PandaGitMenuListener" topic="com.intellij.ide.AppLifecycleListener" />

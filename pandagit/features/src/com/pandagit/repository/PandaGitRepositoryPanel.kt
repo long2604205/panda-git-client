@@ -30,6 +30,7 @@ import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.ui.MessageDialogBuilder
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.addKeyboardAction
 import com.intellij.openapi.wm.IdeFrame
 import com.intellij.openapi.wm.ToolWindow
@@ -60,6 +61,8 @@ import java.awt.Rectangle
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.nio.file.Files
+import java.nio.file.Path
 import javax.swing.Icon
 import javax.swing.JLabel
 import javax.swing.JList
@@ -280,8 +283,21 @@ internal class PandaGitRepositoryPanel(
    *
    * The platform action closes the project of the event and opens the target, unless the user holds a modifier.
    * A double click in this list therefore switches to the project of the row.
+   *
+   * A path that holds no Git repository is refused before the open runs. PandaGit reads a repository, so a plain folder
+   * would open into an empty window with no branch tree and no history, which reads as a broken product rather than as
+   * the wrong folder. The check reads the folder itself, because the project is not open yet and its repositories cannot
+   * be listed.
    */
   private fun open(item: PandaGitRepositoryItem) {
+    if (!isGitRepository(item.path)) {
+      Messages.showWarningDialog(
+        list,
+        PandaGitRepositoryBundle.message("repository.dialog.not.a.repository.message", escape(item.name)),
+        PandaGitRepositoryBundle.message("repository.dialog.not.a.repository.title"),
+      )
+      return
+    }
     val dataContext = SimpleDataContext.builder()
       .add(CommonDataKeys.PROJECT, project)
       .add(PlatformCoreDataKeys.CONTEXT_COMPONENT, list)
@@ -302,6 +318,26 @@ internal class PandaGitRepositoryPanel(
     ).ask(list)
     if (remove) {
       RecentProjectsManager.getInstance().removePath(item.path)
+    }
+  }
+
+  /**
+   * Whether [path] holds a Git repository.
+   *
+   * The check walks up from the folder, because a nested folder belongs to the repository above it. A `.git` directory
+   * marks a normal clone, and a `.git` file marks a worktree or a submodule. Both are accepted.
+   */
+  private fun isGitRepository(path: String): Boolean {
+    var candidate = Path.of(path).toAbsolutePath().normalize()
+    if (!Files.isDirectory(candidate)) {
+      return false
+    }
+    while (true) {
+      val dotGit = candidate.resolve(".git")
+      if (Files.isDirectory(dotGit) || Files.isRegularFile(dotGit)) {
+        return true
+      }
+      candidate = candidate.parent ?: return false
     }
   }
 
