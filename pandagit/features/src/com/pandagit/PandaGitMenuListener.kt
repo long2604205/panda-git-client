@@ -661,6 +661,10 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       "ChangeKeymap",
       // The toggle that brings back the toolbar of the old UI.
       "ViewObsoleteToolbarAction",
+      // The hammer that the Atom Material Icons plugin adds to the toolbar. This product keeps the icons of the plugin of
+      // a previous build and drops the settings of the plugin, so the button has nothing to open. The atom button stays:
+      // it holds the settings a user may still want.
+      "AtomFileIcons.OldToolbar",
     )
 
     /**
@@ -669,9 +673,9 @@ internal class PandaGitMenuListener : AppLifecycleListener {
      * The label is the name the customisation schema gave the group: `Right` for `MainToolbarRight`. The schema matches
      * a record by that label, so the id alone is not enough.
      *
-     * The hammer of the Atom Material Icons plugin is hidden here. The atom button of the plugin stays: it holds the
-     * settings a user may still want. The old toolbar is not listed, because PandaGit never shows it: the toggle that
-     * brings it back is removed from the View menu.
+     * The hammer of the Atom Material Icons plugin is hidden here. The plugin adds the same group to the old toolbar and
+     * to the right side of the new one, so both are listed. The atom button of the plugin stays: it holds the settings a
+     * user may still want.
      */
     val HIDDEN_TOOLBAR_BUTTONS: List<Triple<String, String, String>> = listOf(
       Triple("MainToolbarRight", "Right", "AtomFileIcons.OldToolbar"),
@@ -818,6 +822,12 @@ internal class PandaGitMenuListener : AppLifecycleListener {
       // Plugins, and a Git client offers neither.
       "SettingsEntryPointGroup",
       "UIToggleActions",
+      // The plugin adds the hammer to the toolbar through `add-to-group`, which puts the action itself in the group and
+      // leaves no stub behind. A replacement by id cannot reach that instance, so the toolbars are walked as well.
+      "MainToolBar",
+      "MainToolbarLeft",
+      "MainToolbarCenter",
+      "MainToolbarRight",
     )
 
     /**

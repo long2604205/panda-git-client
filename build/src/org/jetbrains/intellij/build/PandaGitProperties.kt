@@ -77,8 +77,9 @@ private val PANDA_GIT_DROPPED_PLUGINS: List<String> = listOf(
   "intellij.dev",
   // The table viewer for CSV and database rows. The commit list draws its own tree.
   "intellij.grid.plugin",
-  // Compose UI. The plugin carries Compose, Jewel, and Skiko, and nothing in this product draws with them.
-  "intellij.platform.compose.plugin",
+  // `intellij.platform.compose.plugin` stays: it carries Compose, Jewel, and Skiko. A Git client draws nothing with them,
+  // but a plugin from the Marketplace can declare a dependency on Jewel, and a product without it refuses to load that
+  // plugin. `BitBucket Pull Requests` is one, and the error names `intellij.platform.jewel.foundation`.
   // The embedded Chromium browser. No shipped feature opens a web view, and the native bundle is the largest file in
   // the distribution.
   "intellij.jcef.plugin",

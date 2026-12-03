@@ -543,6 +543,10 @@ internal class PandaGitRepositoryPanel(
      * The terminal belongs to the terminal tool window, and its shell starts in the folder of the row. A row that is not
      * open has no `Project`, and the terminal service needs one, so the tab is created in the project of this frame and
      * its shell starts in the folder that the row names.
+     *
+     * A repository inside WSL has a Windows path of the form `\\wsl$\\<distro>\\...`, and a terminal started with that
+     * path opens a Windows shell in a remote folder, where the tools of the repository do not exist. The distribution is
+     * therefore read from the path, and the shell starts inside that distribution, in the path without the UNC prefix.
      */
     private inner class OpenTerminalAction(private val item: PandaGitRepositoryItem) : AnAction(
       PandaGitRepositoryBundle.message("repository.action.open.terminal"),
@@ -555,12 +559,34 @@ internal class PandaGitRepositoryPanel(
         if (target.isDisposed) {
           return
         }
-        TerminalToolWindowTabsManager.getInstance(target)
-          .createTabBuilder()
-          .workingDirectory(item.path)
-          .tabName(item.name)
-          .createTab()
+        val builder = TerminalToolWindowTabsManager.getInstance(target).createTabBuilder()
+        val linuxPath = wslLinuxPath(item.path)
+        if (linuxPath != null) {
+          // A working directory alone leaves the shell of Windows in place. The shell has to be `wsl.exe` for the
+          // distribution, and the directory is then handed to it: the Windows path is not a directory of that shell.
+          builder
+            .shellCommand(listOf("wsl.exe", "--distribution", linuxPath.distribution, "--cd", linuxPath.path))
+            .workingDirectory(null)
+        }
+        else {
+          builder.workingDirectory(item.path)
+        }
+        builder.tabName(item.name).createTab()
       }
+
+      /** The path of [path] inside its WSL distribution, and the name of that distribution. */
+      private fun wslLinuxPath(path: String): WslTarget? {
+        if (!com.intellij.execution.wsl.WslPath.isWslUncPath(path)) {
+          return null
+        }
+        val distribution =
+          com.intellij.execution.wsl.WslPath.getDistributionByWindowsUncPath(path) ?: return null
+        val linuxPath = distribution.getWslPath(java.nio.file.Path.of(path)) ?: return null
+        return WslTarget(distribution.msId, linuxPath)
+      }
+
+      /** A directory inside a WSL distribution, and the distribution it belongs to. */
+      private inner class WslTarget(val distribution: String, val path: String)
     }
 
     /**

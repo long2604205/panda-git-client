@@ -36,6 +36,8 @@ internal class PandaGitDroppedToolWindowsActivity : ProjectActivity {
     if (project.isDisposed) {
       return
     }
+    // The activity runs on a pooled thread, and both changes below touch the stripe. The first pass hops to the EDT, so
+    // the annotation on `drop` holds for every caller.
     drop(project)
 
     val connection = project.messageBus.connect(project)
@@ -78,16 +80,22 @@ internal class PandaGitDroppedToolWindowsActivity : ProjectActivity {
   /**
    * Unregisters every dropped tool window and takes its action out of the stripe menu.
    *
-   * Runs on the EDT, because both changes touch the stripe.
+   * The caller can be a pool thread, so the body runs on the EDT and the caller waits for it. Waiting matters for the
+   * retry loop: a pass that returned before the window was gone would let the next pass read a stale stripe.
    */
-  @RequiresEdt
   private fun drop(project: Project) {
-    if (project.isDisposed) {
-      return
-    }
     val application = ApplicationManager.getApplication()
     if (!application.isDispatchThread) {
-      application.invokeLater { drop(project) }
+      application.invokeAndWait { dropOnEdt(project) }
+      return
+    }
+    dropOnEdt(project)
+  }
+
+  /** The body of [drop], on the EDT. */
+  @RequiresEdt
+  private fun dropOnEdt(project: Project) {
+    if (project.isDisposed) {
       return
     }
 
