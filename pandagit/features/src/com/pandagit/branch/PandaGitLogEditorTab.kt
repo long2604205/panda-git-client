@@ -32,6 +32,8 @@ import com.intellij.ide.ui.customization.CustomActionsSchema
 import com.intellij.util.Alarm
 import com.intellij.util.messages.MessageBusConnection
 import com.intellij.vcs.log.impl.VcsProjectLog
+import com.intellij.vcs.log.impl.VcsLogProjectTabsProperties
+import com.intellij.vcs.log.impl.VcsLogTabLocation
 import com.intellij.vcs.log.ui.VcsLogUiEx
 import com.intellij.vcs.log.ui.editor.VcsLogFile
 import git4idea.ui.branch.dashboard.SHOW_GIT_BRANCHES_LOG_PROPERTY
@@ -75,6 +77,14 @@ internal object PandaGitLogEditorTab {
   private const val OPEN_RETRY_MILLIS: Int = 300
 
   /**
+   * How many times the tab waits for the platform to restore a log tab it recorded.
+   *
+   * The restore happens while the project opens, so a record that produces no tab after a few seconds is stale, and the
+   * tab is opened from scratch instead. A longer wait would leave the editor area empty when the restore failed.
+   */
+  private const val RESTORE_WAIT_ATTEMPTS: Int = 10
+
+  /**
    * Watches the editor area, and opens the log tab whenever the project holds a Git repository.
    *
    * Nothing is remembered about an earlier tab. The platform can dispose the log and build a new one at any time, for
@@ -85,7 +95,6 @@ internal object PandaGitLogEditorTab {
     connection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
       override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
         if (file is VcsLogFile) {
-          openRequested.remove(project)
           decorate(project, file)
           closeDuplicateLogTabs(project, file)
         }
@@ -109,8 +118,8 @@ internal object PandaGitLogEditorTab {
 
     // A project opens before its version control roots are known, so the first attempt can find no repository. The
     // configuration event reports the moment the roots arrive.
-    connection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED, VcsListener { openIfNeeded(project, connection) })
-    openIfNeeded(project, connection)
+    connection.subscribe(ProjectLevelVcsManager.VCS_CONFIGURATION_CHANGED, VcsListener { ensureLogTab(project, connection) })
+    ensureLogTab(project, connection)
   }
 
   /**
@@ -210,10 +219,33 @@ internal object PandaGitLogEditorTab {
    * bounded retry waits for the log to become available. Without the retry the first open of a repository showed no log
    * and every later open showed one, because the roots were then cached on disk.
    */
-  private fun openIfNeeded(project: Project, connection: MessageBusConnection, attemptsLeft: Int = OPEN_ATTEMPTS) {
+  /**
+   * Ensures the project shows a log tab in the editor area.
+   *
+   * The platform owns the position of a log tab. When the log opens in an editor tab, the platform writes
+   * `VcsLogTabLocation.EDITOR` into [VcsLogProjectTabsProperties], and `VcsLogTabsManager.createTabs` reads that record
+   * on the next start and restores the tab itself. This class therefore never keeps a position of its own: the record is
+   * the state, and the action that the platform provides is the only way to create it.
+   *
+   * The record and the frame can disagree for a moment. A project restores its editor tabs asynchronously, and a file
+   * that the project opens on its own, such as a README, can be restored first. While the restore is still running the
+   * frame holds no log tab yet, and opening one now would either duplicate it or fail. The call therefore waits for the
+   * restore while a record exists, and opens the tab only when the record is absent, or when the restore finished
+   * without producing the tab.
+   */
+  private fun ensureLogTab(
+    project: Project,
+    connection: MessageBusConnection,
+    attemptsLeft: Int = OPEN_ATTEMPTS,
+    restoreWaitLeft: Int = RESTORE_WAIT_ATTEMPTS,
+  ) {
     runInEdt {
       if (project.isDisposed) {
         connection.disconnect()
+        return@runInEdt
+      }
+      if (hasTab(project)) {
+        hideBranchPanelEventually(project)
         return@runInEdt
       }
       if (!VcsProjectLog.isAvailable(project)) {
@@ -221,62 +253,54 @@ internal object PandaGitLogEditorTab {
           LOG.info("PandaGit opens no log tab: the project reports no Git repository")
           return@runInEdt
         }
-        Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
-          openIfNeeded(project, connection, attemptsLeft - 1)
-        }, OPEN_RETRY_MILLIS)
+        retryOpen(project, connection, attemptsLeft, restoreWaitLeft)
         return@runInEdt
       }
-      // The saved list of the platform is not a reliable answer here.
-      //
-      // The log plugins write a tab record when the log opens, and the platform restores that record at startup. The
-      // restore races the first file that a project opens on its own, such as a README. When the file wins, the restore
-      // drops the log tab, the record stays, and a project that asked for a tab this time would ask for none on the next
-      // start. `hasTab` is the only trustworthy answer, because it reports what the frame holds right now.
-      if (hasTab(project) || openRequested.contains(project)) {
-        hideBranchPanelEventually(project)
+      // A record of an editor tab is a promise that the platform restores the tab. The restore runs after the other
+      // restored tabs, so the frame can be empty for a moment. The wait is short: the restore happens while the project
+      // opens, and a record that produces no tab after that is stale.
+      if (hasEditorTabRecord(project) && restoreWaitLeft > 0) {
+        LOG.info("PandaGit waits for the restored log tab, $restoreWaitLeft attempts left")
+        Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
+          ensureLogTab(project, connection, attemptsLeft, restoreWaitLeft - 1)
+        }, OPEN_RETRY_MILLIS)
         return@runInEdt
       }
       val actionManager = ActionManager.getInstance()
       val action = actionManager.getAction(OPEN_LOG_IN_EDITOR_ACTION_ID) ?: return@runInEdt
-      openRequested.add(project)
       // The action reads the project from the data context, so the context carries it.
       val dataContext = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, project)
       action.actionPerformed(AnActionEvent.createFromAnAction(action, null, ActionPlaces.UNKNOWN, dataContext))
-      // The action can answer without opening a tab, for example while the log data is still loading. A request that
-      // never produced a tab would block every later attempt, so the mark is dropped and a retry asks again.
       if (hasTab(project)) {
         hideBranchPanelEventually(project)
       }
-      else {
-        openRequested.remove(project)
-        if (attemptsLeft > 1) {
-          Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
-            openIfNeeded(project, connection, attemptsLeft - 1)
-          }, OPEN_RETRY_MILLIS)
-        }
+      else if (attemptsLeft > 1) {
+        // The action can answer without a tab while the log data is still loading.
+        retryOpen(project, connection, attemptsLeft, restoreWaitLeft)
       }
     }
   }
 
-  /** The projects that asked for a log tab, and whose tab has not been reported open yet. */
-  private val openRequested: MutableSet<Project> =
-    java.util.Collections.newSetFromMap(java.util.WeakHashMap<Project, Boolean>())
+  /** Asks again after a short pause, so a restore or a load has time to finish. */
+  private fun retryOpen(
+    project: Project,
+    connection: MessageBusConnection,
+    attemptsLeft: Int,
+    restoreWaitLeft: Int,
+  ) {
+    Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
+      ensureLogTab(project, connection, attemptsLeft - 1, restoreWaitLeft)
+    }, OPEN_RETRY_MILLIS)
+  }
 
   /**
-   * Switches the branch panel of every log off, and removes the strip that would reopen it.
+   * Whether the platform recorded a log tab for the editor area.
    *
-   * The branch panel is a per-UI property. PandaGit shows the branch list in its own tool window, so the log carries
-   * none: the tree goes away, and so does the narrow strip that would bring it back. What remains is the log alone.
+   * The record is written by the platform when a log tab opens, and read by the platform on the next start, so it
+   * answers "will a tab appear" before the restore has produced it.
    */
-  private fun hideBranchPanel(project: Project) {
-    val manager = VcsProjectLog.getInstance(project).logManager ?: return
-    for (ui in manager.getLogUis().filterIsInstance<VcsLogUiEx>()) {
-      val properties = ui.properties
-      if (properties.exists(SHOW_GIT_BRANCHES_LOG_PROPERTY) && properties[SHOW_GIT_BRANCHES_LOG_PROPERTY]) {
-        properties[SHOW_GIT_BRANCHES_LOG_PROPERTY] = false
-      }
-      ui.mainComponent?.let(::detachBranchPanel)
-    }
+  private fun hasEditorTabRecord(project: Project): Boolean {
+    return project.service<VcsLogProjectTabsProperties>().tabs.values.any { it === VcsLogTabLocation.EDITOR }
   }
 
   /**
