@@ -854,7 +854,7 @@ internal class PandaGitRepositoryToolWindowFactory : ToolWindowFactory, DumbAwar
   }
 
   override val icon: Icon
-    get() = AllIcons.Toolwindows.Repositories
+    get() = PandaGitRepositoryIcons.Repository
 
   override fun init(toolWindow: ToolWindow) {
     toolWindow.setStripeTitleProvider {

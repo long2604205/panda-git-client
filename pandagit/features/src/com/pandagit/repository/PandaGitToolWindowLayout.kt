@@ -8,11 +8,11 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowAnchor
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.openapi.wm.ex.ToolWindowEx
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.impl.ToolWindowManagerImpl
 import com.intellij.toolWindow.DefaultToolWindowLayoutBuilder
 import com.intellij.toolWindow.DefaultToolWindowLayoutExtension
+import com.intellij.util.Alarm
 
 /** The id of the Repository tool window. */
 internal const val REPOSITORY_TOOL_WINDOW_ID: String = "Repository"
@@ -26,28 +26,17 @@ internal const val VERSION_CONTROL_TOOL_WINDOW_ID: String = "Version Control"
 /** The id of the Branch tool window that PandaGit shows on the lower half of the left stripe. */
 internal const val BRANCH_TOOL_WINDOW_ID: String = "Branch"
 
-/**
- * The property that records a project whose stripe already holds the Repository tab at the top.
- *
- * The version suffix is raised when the expected place changes. An earlier build moved Repository in front of Project,
- * and a project that ran it holds the flag; the stripe now wants Repository first, above Branch, so the move must run
- * again for that project.
- */
+/** The property that records a project whose stripe already holds the Repository tab at the top. */
 private const val PLACED_KEY: String = "pandagit.repository.placed.v2"
 
 /** The property that records a project whose stripe already lost the Project button. */
 private const val PROJECT_BUTTON_HIDDEN_KEY: String = "pandagit.project.button.hidden"
 
-/**
- * The property that records a project whose Project window already moved to the bottom group of the left stripe.
- *
- * It is separate from [PROJECT_BUTTON_HIDDEN_KEY] on purpose. An earlier build hid the button without moving the window,
- * so that flag is already set in a project that has never seen the move. One flag for two steps would skip the second.
- *
- * The version suffix is raised when the move itself changes. A build that wrote the flag without moving the window
- * leaves the flag behind, and the next build must run once more to reach a project that already holds that flag.
- */
-private const val PROJECT_BOTTOM_KEY: String = "pandagit.project.moved.bottom.v3"
+/** How many times the Project repair runs while the frame setup finishes. */
+private const val LAYOUT_REPAIR_ATTEMPTS: Int = 12
+
+/** The pause between two passes of the repair. A restore needs real time, so the pause is not zero. */
+private const val LAYOUT_REPAIR_DELAY_MILLIS: Int = 400
 
 /**
  * Builds the left and bottom stripes of the factory default layout.
@@ -114,15 +103,17 @@ internal fun placeRepositoryAboveProject(project: Project) {
 }
 
 /**
- * Gives the Project window its place at the bottom of the left stripe, once for each project.
+ * Puts the Project window below Branch in the side group of the left stripe.
  *
- * Two things happen here, and both keep a later choice by the user:
- * - The stripe button goes away. The window stays available, so the More menu lists it.
- * - The window joins the side group of the stripe, the group that the platform draws at the bottom. A saved layout from
- *   before this change puts it in the top group, above Branch, and that entry survives the factory default.
+ * The function reads the live state on every start instead of trusting a stored flag. A flag was the source of a long
+ * series of failures: a build wrote it before the move reached the layout, and every later build then skipped the move
+ * for a project that never had it. A check of the current state cannot go stale that way.
  *
- * When a user opens the window from the More menu, the platform gives the button back, because a shown window always has
- * one. The side group is what puts that button below Branch.
+ * The repair is idempotent. When Project already sits in the side group with an order after Branch, the function returns
+ * without touching anything, so a move that the user made later is not undone. Otherwise it writes the entry and applies
+ * it to the live window.
+ *
+ * The button stays hidden from the stripe. The window itself stays available, so the More menu lists it.
  */
 internal fun placeProjectAtStripeBottom(project: Project) {
   if (project.isDisposed) {
@@ -130,50 +121,75 @@ internal fun placeProjectAtStripeBottom(project: Project) {
   }
   val properties = PropertiesComponent.getInstance(project)
   val manager = ToolWindowManager.getInstance(project) as? ToolWindowManagerImpl ?: return
-  if (!manager.isToolWindowRegistered(PROJECT_TOOL_WINDOW_ID)) {
-    return
-  }
-
-  if (!properties.getBoolean(PROJECT_BOTTOM_KEY, false)) {
-    val layout = manager.getLayout()
-    val info = layout.getInfo(PROJECT_TOOL_WINDOW_ID)
-    if (info != null) {
-      // The side group is what the platform draws at the bottom of the stripe, so the window must join it to sit below
-      // Branch. A saved layout from before this change puts it in the top group, where it would sit above Branch.
-      info.isSplit = true
-      // The button order inside the group follows this number, and Project must come last, below Branch. The number is
-      // computed over every entry, Project included, so it is always larger than the current one.
-      val anchor = info.anchor
-      val maxOrder = layout.getInfos().values.filter { it.anchor == anchor }.maxOfOrNull { it.order } ?: -1
-      manager.setToolWindowAnchor(PROJECT_TOOL_WINDOW_ID, anchor, maxOrder + 1)
-      // The anchor call can rewrite the side flag of the live window, so the flag is set again through the public API
-      // after the layout holds it. Without this step the window stays in the top group for this session.
-      (manager.getToolWindow(PROJECT_TOOL_WINDOW_ID) as? ToolWindowEx)?.setSplitMode(true, null)
-    }
-    properties.setValue(PROJECT_BOTTOM_KEY, true)
-  }
 
   if (!properties.getBoolean(PROJECT_BUTTON_HIDDEN_KEY, false)) {
     manager.setVisibleOnLargeStripe(PROJECT_TOOL_WINDOW_ID, false)
     properties.setValue(PROJECT_BUTTON_HIDDEN_KEY, true)
+  }
+
+  if (!manager.isToolWindowRegistered(PROJECT_TOOL_WINDOW_ID)) {
+    return
+  }
+  val toolWindow = manager.getToolWindow(PROJECT_TOOL_WINDOW_ID) ?: return
+  val layout = manager.getLayout()
+  val info = layout.getInfo(PROJECT_TOOL_WINDOW_ID) ?: return
+  val branch = layout.getInfo(BRANCH_TOOL_WINDOW_ID)
+
+  // The side flag is what the stripe sorts on: a side tool always comes after a plain tool, no matter the order number.
+  // Both the layout entry and the live window must carry it, because the stripe reads the live window.
+  val hasSideFlag = info.isSplit && toolWindow.isSplitMode()
+  // Inside the side group the order number decides. Project must sit after Branch. When Branch is absent, any order is
+  // accepted, because there is nothing to sit under.
+  val isAfterBranch = branch == null || info.order > branch.order
+
+  if (hasSideFlag && isAfterBranch) {
+    return
+  }
+
+  val anchor = info.anchor
+  val order = if (branch != null && branch.anchor == anchor) branch.order + 1 else info.order
+  // The layout entry is written before the anchor call. That call applies the entry to the live window, and it copies
+  // the entry as it stands, so a flag written after the call would not reach the window.
+  info.isSplit = true
+  manager.setToolWindowAnchor(PROJECT_TOOL_WINDOW_ID, anchor, order)
+  // The live window follows the entry. `setSplitMode` skips its own layout write when the window already reports the
+  // flag, and that skip is harmless here, because the entry already holds it.
+  if (!toolWindow.isSplitMode()) {
+    toolWindow.setSplitMode(true, null)
   }
 }
 
 /**
  * Repairs the saved layout of a project when its tool windows register.
  *
- * Two repairs belong here, and both keep what the user chose: Project is moved to the bottom group of the stripe, and the
- * Repository tab is put in front of it once. The show of Version Control waits for the tab to become available, and
- * [PandaGitRepositoryStartupActivity] owns that wait, so a second owner would show a tab that the user closed.
+ * The platform restores the saved layout after the tool windows register, and that restore can write the old Project
+ * entry back. One pass that runs before the restore would be undone without any sign, so the repair runs again a few
+ * times. Every pass is idempotent: a layout that already holds the place is left alone.
  */
 internal class PandaGitRepositoryOrderListener(private val project: Project) : ToolWindowManagerListener {
   override fun toolWindowsRegistered(ids: List<String>, toolWindowManager: ToolWindowManager) {
     // The layout changes on the EDT, and the listener can run on any thread.
     ApplicationManager.getApplication().invokeLater {
-      placeProjectAtStripeBottom(project)
       placeRepositoryAboveProject(project)
+      placeProjectAtStripeBottom(project, attemptsLeft = LAYOUT_REPAIR_ATTEMPTS)
     }
   }
+}
+
+/**
+ * Runs the Project repair again after the platform restore.
+ *
+ * The pause is real, because the restore happens later in the frame setup, not in the same task. The bound is a safety
+ * stop; the pass ends early when the layout already holds the place.
+ */
+private fun placeProjectAtStripeBottom(project: Project, attemptsLeft: Int) {
+  placeProjectAtStripeBottom(project)
+  if (attemptsLeft <= 1 || project.isDisposed) {
+    return
+  }
+  Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
+    placeProjectAtStripeBottom(project, attemptsLeft - 1)
+  }, LAYOUT_REPAIR_DELAY_MILLIS)
 }
 
 /**
