@@ -4,6 +4,7 @@ package com.pandagit.repository
 import com.intellij.ide.actions.ActivateToolWindowAction
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.impl.ActionManagerImpl
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.project.Project
@@ -82,14 +83,19 @@ internal class PandaGitDroppedToolWindowsActivity : ProjectActivity {
    *
    * The caller can be a pool thread, so the body runs on the EDT and the caller waits for it. Waiting matters for the
    * retry loop: a pass that returned before the window was gone would let the next pass read a stale stripe.
+   *
+   * The body catches its own failures. An event that the removal publishes can reach a listener that throws, and an
+   * exception that left this method would skip every window after the one that failed, and the retry loop with it.
    */
   private fun drop(project: Project) {
     val application = ApplicationManager.getApplication()
     if (!application.isDispatchThread) {
-      application.invokeAndWait { dropOnEdt(project) }
+      runCatching { application.invokeAndWait { dropOnEdt(project) } }
+        .onFailure { LOG.warn("PandaGit could not run the tool window cleanup", it) }
       return
     }
-    dropOnEdt(project)
+    runCatching { dropOnEdt(project) }
+      .onFailure { LOG.warn("PandaGit could not run the tool window cleanup", it) }
   }
 
   /** The body of [drop], on the EDT. */
@@ -104,20 +110,45 @@ internal class PandaGitDroppedToolWindowsActivity : ProjectActivity {
     val menu = actionManager.getAction(ACTIVATE_ACTIONS_GROUP) as? DefaultActionGroup
 
     for (id in DROPPED_TOOL_WINDOW_IDS) {
-      val toolWindow = manager.getToolWindow(id)
-      if (toolWindow != null) {
-        LOG.info("PandaGit removes the tool window '$id'")
-        toolWindow.remove()
-      }
-
       val actionId = ActivateToolWindowAction.Manager.getActionIdForToolWindow(id)
-      val action = actionManager.getAction(actionId)
+
+      // The menu entry goes first, and it is the step that matters: a window that is gone but keeps its action still
+      // shows in the More menu, and the menu is what a user sees. The window removal below runs afterwards, and its
+      // failure cannot stop this step.
+      val action = actionManager.getActionOrStub(actionId)
+      // The action can be a stub: only the group holds it, and nothing has asked for it yet. `getAction` answers null
+      // for a stub, so the match uses the id, which the group holds either way.
       if (action != null) {
         LOG.info("PandaGit removes the activation action '$actionId'")
-        menu?.remove(action, actionManager)
-        actionManager.unregisterAction(actionId)
+        menu?.remove(action, actionId)
       }
+      // A tool window that registers itself later, such as the one that a language service creates in its own
+      // constructor, adds the action back after the removal. Prohibiting the id stops that for the rest of the session,
+      // so the stub in the group stays unresolved and the menu never shows the entry again.
+      prohibitActivationAction(actionManager, actionId)
+
+      val toolWindow = manager.getToolWindow(id) ?: continue
+      LOG.info("PandaGit removes the tool window '$id'")
+      // The removal fires a bus event that a vendor listener can fail on. That failure must not reach the next window
+      // of this loop, because one broken listener would then hide every window that follows it.
+      runCatching { toolWindow.remove() }
+        .onFailure { LOG.warn("PandaGit could not remove the tool window '$id'", it) }
     }
+  }
+
+  /**
+   * Stops the action from being registered again.
+   *
+   * The platform offers this as `prohibitAction` on the manager implementation. The call removes the action and marks
+   * the id, so a later registration of the same id is refused.
+   */
+  private fun prohibitActivationAction(actionManager: ActionManager, actionId: String) {
+    val implementation = actionManager as? ActionManagerImpl
+    if (implementation == null) {
+      actionManager.unregisterAction(actionId)
+      return
+    }
+    implementation.prohibitAction(actionId)
   }
 
   private companion object {

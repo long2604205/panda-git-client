@@ -13,6 +13,7 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.util.Alarm
+import com.intellij.vcs.console.VcsConsoleTabService
 import com.pandagit.branch.PandaGitConsoleOnlyActivity
 import com.pandagit.branch.PandaGitLogEditorTab
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,7 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
         return@withContext
       }
       placeRepositoryAboveProject(project)
+      placeProjectAtStripeBottom(project)
 
       val repository = ToolWindowManager.getInstance(project).getToolWindow(REPOSITORY_TOOL_WINDOW_ID)
       if (repository != null && repository.isAvailable && !repository.isActive) {
@@ -47,6 +49,9 @@ internal class PandaGitRepositoryStartupActivity : ProjectActivity {
     PandaGitLogEditorTab.install(project)
     // The Version Control tool window keeps its console and drops the Log tab, which repeats the same history.
     PandaGitConsoleOnlyActivity.install(project)
+    // The console tab exists from the first frame, so the window is never empty. The window stays hidden: a user opens
+    // it when a command has something to report, and the tab is then already in place.
+    VcsConsoleTabService.getInstance(project).ensureConsoleTabExists()
 
     hideVersionControlOnStartup(project)
     activateRepositoryOnce(project)

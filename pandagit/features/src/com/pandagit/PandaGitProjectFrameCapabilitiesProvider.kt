@@ -34,6 +34,8 @@ internal class PandaGitProjectFrameCapabilitiesProvider : ProjectFrameCapabiliti
     }
     return ProjectFrameUiPolicy(
       startupToolWindowIdToActivate = REPOSITORY_TOOL_WINDOW_ID,
+      // The Project view has no stripe button: it stays reachable under the stripe's More menu, and a user who wants
+      // the file tree opens it from there. The window itself is untouched, so that click shows the usual tree.
       toolWindowIdsToHideOnStartup = setOf(PROJECT_TOOL_WINDOW_ID),
     )
   }

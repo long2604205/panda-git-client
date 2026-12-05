@@ -5,6 +5,7 @@ import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.ide.impl.ProjectUtil.isRealProject
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.UiWithModelAccess
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -51,6 +52,17 @@ interface VcsConsoleTabService {
 
   @CalledInAny
   fun showConsoleTabAndScrollToTheEnd()
+
+  /**
+   * Creates the console tab if it does not exist, without showing the tool window and without adding a line.
+   *
+   * The tab is normally created by [addMessage], when a version control command reports output. A product that opens the
+   * console as part of its frame needs the tab before any command runs. The call adds no message, so it cannot put a
+   * line in the log that no command wrote.
+   */
+  @CalledInAny
+  fun ensureConsoleTabExists() {
+  }
 }
 
 @ApiStatus.Internal
@@ -161,6 +173,31 @@ internal class VcsConsoleTabServiceImpl(
   @CalledInAny
   override fun showConsoleTabAndScrollToTheEnd() {
     showConsoleSignal.tryEmit(ShowConsoleSignal(focusLatest = true))
+  }
+
+  override fun ensureConsoleTabExists() {
+    val application = ApplicationManager.getApplication()
+    if (application.isDispatchThread) {
+      ensureConsoleTab()
+    }
+    else {
+      application.invokeLater { ensureConsoleTab() }
+    }
+  }
+
+  /**
+   * Builds the tab once, on the EDT, and leaves the tool window hidden.
+   *
+   * The tab is added to the tool window through [ChangesViewContentManager], which stores it until the window exists.
+   * The check and the add run in one EDT task, so two callers cannot produce two tabs with the same name.
+   */
+  @RequiresEdt(generateAssertion = false /* IJPL-115548 */)
+  private fun ensureConsoleTab() {
+    if (project.isDisposed || !isRealProject(project)) return
+
+    if (ChangesViewContentManager.getInstance(project).findContent(ChangesViewContentManager.CONSOLE) == null) {
+      createConsoleContentTab()
+    }
   }
 
   @RequiresEdt(generateAssertion = false /* IJPL-115548 */)

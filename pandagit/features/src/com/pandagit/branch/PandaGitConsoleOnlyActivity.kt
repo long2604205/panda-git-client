@@ -5,14 +5,19 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.MainMenuDisplayMode
 import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runInEdt
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowId
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.openapi.wm.ex.ToolWindowEx
+import com.intellij.openapi.wm.impl.content.BaseLabel
+import com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentManager
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
+import com.intellij.ui.content.impl.ContentManagerImpl
 
 /** The tab id that the version control log uses in the Version Control tool window. */
 private const val LOG_TAB_NAME: String = "Log"
@@ -31,7 +36,8 @@ private const val RETRY_ATTEMPTS: Int = 100
  *
  * The window opens with a Log tab, which reads the commit history. PandaGit shows that history in its Git Logs editor tab,
  * so the Log tab only repeats what the editor area already holds. The console stays, because a Git client prints the
- * result of a command, and it is pinned so a stray click does not hide the one tab that remains.
+ * result of a command. The console is also not closeable and carries no window title of its own: that pair makes the
+ * platform draw the title of the window alone, with no second tab pill beside it.
  *
  * The platform rebuilds the contents of the window whenever the version control configuration changes, for example when
  * a user opens another project. That rebuild adds the Log tab again, and it can add it after this class has already
@@ -42,8 +48,7 @@ internal object PandaGitConsoleOnlyActivity {
   /**
    * Watches the Version Control tool window and trims it whenever its contents change.
    *
-   * The listener lives as long as the project, because the window can rebuild its tabs at any time. The console is pinned
-   * once, the first time it appears.
+   * The listener lives as long as the project, because the window can rebuild its tabs at any time.
    */
   fun install(project: Project) {
     install(project, attemptsLeft = RETRY_ATTEMPTS)
@@ -93,15 +98,15 @@ internal object PandaGitConsoleOnlyActivity {
       }
       val listener = object : ContentManagerListener {
         override fun contentAdded(event: ContentManagerEvent) {
-          trimLater(contentManager)
+          trimLater(project, contentManager)
         }
 
         override fun contentRemoved(event: ContentManagerEvent) {
-          trimLater(contentManager)
+          trimLater(project, contentManager)
         }
       }
       contentManager.addContentManagerListener(listener)
-      trimNow(contentManager)
+      trimNow(project, contentManager)
     }
   }
 
@@ -111,43 +116,90 @@ internal object PandaGitConsoleOnlyActivity {
    * The platform can add several contents in one go. Removing one in the middle of that batch confuses the manager, so
    * the trim waits for the batch to finish.
    */
-  private fun trimLater(contentManager: ContentManager) {
+  private fun trimLater(project: Project, contentManager: ContentManager) {
     com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
-      trimNow(contentManager)
+      trimNow(project, contentManager)
     }
   }
 
   /**
-   * Removes the Log tab and pins the console.
+   * Removes the Log tab, and hides the pill of the console tab.
    *
    * A window that shows no console yet is left alone: its contents are still being built, and the listener reports the
    * moment they arrive.
    */
-  private fun trimNow(contentManager: ContentManager) {
+  private fun trimNow(project: Project, contentManager: ContentManager) {
     if (contentManager.isDisposed) {
       return
     }
     val contents = contentManager.contents
     val console = contents.firstOrNull { it.tabName == CONSOLE_TAB_NAME }
-    if (console != null) {
-      pinConsole(console)
-    }
     // The removal happens in reverse, so an index that shifts cannot skip a tab.
     for (content in contents.reversed()) {
       if (content.tabName == LOG_TAB_NAME) {
         contentManager.removeContent(content, true)
       }
     }
+    if (console != null) {
+      hideTabPill(console)
+      hideTabToolbars(project, contentManager)
+    }
   }
 
-  /** Pins the console, so the one tab that remains cannot be closed by a stray click. */
-  private fun pinConsole(console: Content) {
-    if (!console.isPinnable) {
-      console.isPinnable = true
+  /**
+   * Hides the pill of the one tab, and keeps the title of the window.
+   *
+   * The header draws a title from the window, and a pill for each content. With one content the two read the same word,
+   * so the pill is a second copy of the title. The platform drops the pill of a single content under two conditions, and
+   * both are needed here:
+   * - the window title of the content is blank, so the pill has no text to draw;
+   * - the pill carries no active icon, because one active icon switches the drawing to the icon-only pill.
+   *
+   * The one icon of a tab is the close button, and it is active while the content is closeable. The console is part of
+   * the frame, so it is not closeable, and that call also removes the icon.
+   *
+   * The title label of the window is untouched, so the header reads "Console" once. The gear and the hide button sit in
+   * the other half of the header, and they stay.
+   */
+  private fun hideTabPill(console: Content) {
+    if (console.isCloseable) {
+      console.isCloseable = false
     }
-    if (!console.isPinned) {
-      console.isPinned = true
+    if (!console.toolwindowTitle.isNullOrEmpty()) {
+      console.toolwindowTitle = ""
     }
+  }
+
+  /**
+   * Hides the toolbar of tab actions, which holds the add button and the drop-down arrow.
+   *
+   * The tab actions belong to the strip, not to the tab, so dropping the pill leaves them in place. The window shows one
+   * content and accepts no other, so an add button has nothing to add, and an arrow that lists tabs has one entry.
+   *
+   * The strip puts the toolbar in the same panel as the tabs. Each child that is not a tab label is a toolbar, and it
+   * goes. The title label and any remaining tab label are kept. The action list of the window is cleared as well, so a
+   * rebuild of the header has nothing to put back.
+   */
+  private fun hideTabToolbars(project: Project, contentManager: ContentManager) {
+    val contentUi = (contentManager as? ContentManagerImpl)?.ui as? ToolWindowContentUi ?: return
+    val tabStrip = contentUi.getTabComponent()
+    var changed = false
+    for (child in tabStrip.components) {
+      if (child is BaseLabel) {
+        continue
+      }
+      if (child.isVisible) {
+        child.isVisible = false
+        changed = true
+      }
+    }
+    if (changed) {
+      tabStrip.revalidate()
+      tabStrip.repaint()
+    }
+
+    val toolWindow = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.VCS) ?: return
+    (toolWindow as? ToolWindowEx)?.setTabActions()
   }
 
   /** The content manager of the Version Control tool window, or `null` while the window does not exist yet. */
