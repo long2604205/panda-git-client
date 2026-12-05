@@ -3,6 +3,7 @@ package com.intellij.vcs.log.impl
 
 import com.intellij.openapi.application.EdtImmediate
 import com.intellij.openapi.application.UiImmediate
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
@@ -13,7 +14,9 @@ import com.intellij.util.ContentUtilEx
 import com.intellij.util.asSafely
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.vcs.log.Hash
+import com.intellij.vcs.log.VcsLogDataPack
 import com.intellij.vcs.log.VcsLogFilterCollection
+import com.intellij.vcs.log.VcsLogListener
 import com.intellij.vcs.log.VcsLogProvider
 import com.intellij.vcs.log.VcsLogUi
 import com.intellij.vcs.log.impl.VcsLogNavigationUtil.showCommit
@@ -22,6 +25,8 @@ import com.intellij.vcs.log.ui.MainVcsLogUi
 import com.intellij.vcs.log.ui.VcsLogUiEx
 import com.intellij.vcs.log.util.VcsLogUtil
 import com.intellij.vcs.log.visible.filters.VcsLogFilterObject
+import com.intellij.vcs.log.visible.filters.without
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -136,7 +141,12 @@ internal class IdeVcsLogManager(
   }
 
   /**
-   * Show a commit [hash] at [root] in the changes view tool window in the log tab matching a given [predicate]
+   * Show a commit [hash] at [root] in a log tab matching a given [predicate].
+   *
+   * A product can move the log out of the tool window: PandaGit keeps it in an editor tab and leaves the tool window
+   * with the console. The tool window lookup cannot see that tab, so it answers null, and the caller opens a new tab in
+   * the tool window, which is the console. The editor tab is therefore asked first, and the tool window is the fallback
+   * for a product that keeps the log there.
    */
   suspend fun showCommitInLogTab(
     hash: Hash,
@@ -147,12 +157,78 @@ internal class IdeVcsLogManager(
     if (!awaitContainsCommit(hash, root)) {
       return null
     }
+
+    val editorUi = showCommitInEditorLog(hash, root, requestFocus, predicate)
+    if (editorUi != null) {
+      return editorUi
+    }
+
     // At this point we know that commit exists in permanent graph.
     // Try finding it in the opened tabs or open a new tab if none has a matching filter.
     val window = VcsLogContentUtil.getToolWindow(project) ?: return null
 
     return tryShowCommitSync(window, hash, root, requestFocus, predicate)
            ?: showCommitInEmptyTab(window, hash, root, requestFocus, predicate)
+  }
+
+  /**
+   * Shows the commit in a log that lives in an editor tab.
+   *
+   * A log in an editor tab is not a content of the tool window, so the tool window lookup cannot see it. The tab is
+   * selected before the jump, because a jump on a hidden editor has nothing to draw.
+   *
+   * The branch filter of the log can hide the commit: a user who filtered by a branch, then opened the annotate of a
+   * commit on another branch, asks for a commit that the log does not show. The jump then fails, and the filter is the
+   * reason. The filter is dropped, and the jump runs again on the whole history. The wait between the two is real,
+   * because the viewed pack is rebuilt asynchronously.
+   */
+  private suspend fun showCommitInEditorLog(
+    hash: Hash,
+    root: VirtualFile,
+    requestFocus: Boolean,
+    predicate: (MainVcsLogUi) -> Boolean,
+  ): MainVcsLogUi? {
+    val editors = FileEditorManager.getInstance(project).allEditors
+    for (editor in editors) {
+      val ui = VcsLogEditorUtil.findVcsLogUi(arrayOf(editor), MainVcsLogUi::class.java) ?: continue
+      if (!predicate(ui)) continue
+      if (!ui.mainComponent.isShowing) {
+        // The log of a hidden editor has no valid pack, and the jump reads the pack.
+        ui.refresher.setValid(true, false)
+      }
+      if (!ui.showCommit(hash, root, false)) {
+        if (ui.filterUi.filters.get(VcsLogFilterCollection.BRANCH_FILTER) == null) continue
+        ui.filterUi.filters = ui.filterUi.filters.without(VcsLogFilterCollection.BRANCH_FILTER)
+        if (!awaitUnfilteredCommit(ui, hash, root)) continue
+      }
+      VcsLogEditorUtil.selectLogUi(project, ui)
+      if (requestFocus) {
+        ui.mainComponent.requestFocusInWindow()
+      }
+      return ui
+    }
+    return null
+  }
+
+  /**
+   * Waits for the pack without filters, then shows the commit in it.
+   *
+   * The listener is removed after one call, so a log that never rebuilds leaves no listener behind. The wait ends at the
+   * first pack without filters, which is the pack that the cleared state produces. The second jump uses the loading
+   * variant, because the commit can sit outside the part of the history that the log already read.
+   */
+  private suspend fun awaitUnfilteredCommit(ui: MainVcsLogUi, hash: Hash, root: VirtualFile): Boolean {
+    val unfiltered = CompletableDeferred<Unit>()
+    val listener = object : VcsLogListener {
+      override fun onChange(dataPack: VcsLogDataPack, refreshHappened: Boolean) {
+        if (!dataPack.filters.isEmpty) return
+        ui.removeLogListener(this)
+        unfiltered.complete(Unit)
+      }
+    }
+    ui.addLogListener(listener)
+    unfiltered.await()
+    return ui.showCommit(hash, root, false)
   }
 
   /**
