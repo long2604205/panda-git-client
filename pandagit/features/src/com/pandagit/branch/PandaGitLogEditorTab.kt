@@ -19,7 +19,6 @@ import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
-import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.LastComputedIconCache
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
@@ -34,9 +33,7 @@ import com.intellij.util.messages.MessageBusConnection
 import com.intellij.vcs.log.impl.VcsProjectLog
 import com.intellij.vcs.log.impl.VcsLogProjectTabsProperties
 import com.intellij.vcs.log.impl.VcsLogTabLocation
-import com.intellij.vcs.log.ui.VcsLogUiEx
 import com.intellij.vcs.log.ui.editor.VcsLogFile
-import git4idea.ui.branch.dashboard.SHOW_GIT_BRANCHES_LOG_PROPERTY
 
 /** Marks the editor tab that holds the Git log of a PandaGit project. */
 internal val PINNED_LOG_TAB: Key<Boolean> = Key.create("pandagit.log.tab.pinned")
@@ -58,12 +55,6 @@ internal object PandaGitLogEditorTab {
 
   /** The id of the platform action that opens the log in an editor tab. */
   private const val OPEN_LOG_IN_EDITOR_ACTION_ID: String = "Vcs.Log.OpenAnotherTabInEditor"
-
-  /** The name that the Git plugin gives to the splitter that holds the branch tree. */
-  private const val BRANCH_SPLITTER_NAME: String = "Log Branches Panel Splitter"
-
-  /** How long to wait before another attempt to remove the branch panel. */
-  private const val RETRY_DELAY_MILLIS: Int = 300
 
   /**
    * How many times the tab waits for the VCS roots of a project.
@@ -103,7 +94,6 @@ internal object PandaGitLogEditorTab {
 
     // A project that restores its editor tabs opens them before a post-startup activity runs, so the event above never
     // fires for them. The tabs that already exist need the same treatment.
-    // The check runs twice: once now for a restored tab, and once after the log is ready for a new one.
     ApplicationManager.getApplication().invokeLater {
       if (project.isDisposed) {
         return@invokeLater
@@ -113,7 +103,6 @@ internal object PandaGitLogEditorTab {
           decorate(project, file)
         }
       }
-      hideBranchPanelEventually(project)
     }
 
     // A project opens before its version control roots are known, so the first attempt can find no repository. The
@@ -205,21 +194,6 @@ internal object PandaGitLogEditorTab {
   }
 
   /**
-   * Opens the log in an editor tab, unless the project shows one already, one was saved, or one is being opened now.
-   *
-   * Two sources can produce the tab. The platform restores the log tabs that the project saved, and this class opens the
-   * tab for a project that saved none. The saved list answers before the restore runs, so a project with a saved tab
-   * never opens a second one.
-   *
-   * The tab shows the log only. PandaGit already shows the branch list in its own Branch tool window, so the branch
-   * panel of the log is switched off: one branch list serves the whole frame.
-   *
-   * A project without a Git repository has no log to open, so the call does nothing there. The VCS roots of a project
-   * are resolved asynchronously, and a project opened for the first time reaches this call before they exist, so a
-   * bounded retry waits for the log to become available. Without the retry the first open of a repository showed no log
-   * and every later open showed one, because the roots were then cached on disk.
-   */
-  /**
    * Ensures the project shows a log tab in the editor area.
    *
    * The platform owns the position of a log tab. When the log opens in an editor tab, the platform writes
@@ -245,7 +219,6 @@ internal object PandaGitLogEditorTab {
         return@runInEdt
       }
       if (hasTab(project)) {
-        hideBranchPanelEventually(project)
         return@runInEdt
       }
       if (!VcsProjectLog.isAvailable(project)) {
@@ -271,10 +244,7 @@ internal object PandaGitLogEditorTab {
       // The action reads the project from the data context, so the context carries it.
       val dataContext = SimpleDataContext.getSimpleContext(CommonDataKeys.PROJECT, project)
       action.actionPerformed(AnActionEvent.createFromAnAction(action, null, ActionPlaces.UNKNOWN, dataContext))
-      if (hasTab(project)) {
-        hideBranchPanelEventually(project)
-      }
-      else if (attemptsLeft > 1) {
+      if (!hasTab(project) && attemptsLeft > 1) {
         // The action can answer without a tab while the log data is still loading.
         retryOpen(project, connection, attemptsLeft, restoreWaitLeft)
       }
@@ -301,69 +271,6 @@ internal object PandaGitLogEditorTab {
    */
   private fun hasEditorTabRecord(project: Project): Boolean {
     return project.service<VcsLogProjectTabsProperties>().tabs.values.any { it === VcsLogTabLocation.EDITOR }
-  }
-
-  /**
-   * Repeats the branch removal until the log UI exists, then stops.
-   *
-   * The log UI is built on demand, after the tab appears, and building it can take a moment. A retry loop without a
-   * delay would finish before the first UI exists, so the delay is real. The retry stops as soon as a log UI is found,
-   * or after a short bound, so a project that never builds a log leaves no work behind.
-   */
-  private fun hideBranchPanelEventually(project: Project, attemptsLeft: Int = 100) {
-    if (attemptsLeft <= 0 || project.isDisposed) {
-      return
-    }
-    Alarm(Alarm.ThreadToUse.SWING_THREAD, project).addRequest(Runnable {
-      if (project.isDisposed) {
-        return@Runnable
-      }
-      val uis = VcsProjectLog.getInstance(project).logManager?.getLogUis()?.filterIsInstance<VcsLogUiEx>().orEmpty()
-      if (uis.isEmpty()) {
-        hideBranchPanelEventually(project, attemptsLeft - 1)
-        return@Runnable
-      }
-      for (ui in uis) {
-        val properties = ui.properties
-        if (properties.exists(SHOW_GIT_BRANCHES_LOG_PROPERTY) && properties[SHOW_GIT_BRANCHES_LOG_PROPERTY]) {
-          properties[SHOW_GIT_BRANCHES_LOG_PROPERTY] = false
-        }
-        ui.mainComponent?.let(::detachBranchPanel)
-      }
-    }, RETRY_DELAY_MILLIS)
-  }
-
-  /**
-   * Removes the branch panel of a log, and leaves the commit table in its place.
-   *
-   * The Git log lays itself out as a wrapper with two parts: a narrow stripe on the left, and a splitter that holds the
-   * branch tree beside the commit table. Turning the branch property off hides the tree, but the stripe and the
-   * splitter still hold their share of the width, so a gap remains. This method takes the commit table out of the
-   * splitter and puts it in place of the whole wrapper.
-   *
-   * The parts are nested in wrapper panels, so the walk is recursive.
-   */
-  private fun detachBranchPanel(component: java.awt.Component) {
-    if (component is Splitter && component.name == BRANCH_SPLITTER_NAME) {
-      val table = component.secondComponent
-      val wrapper = component.parent as? java.awt.Container
-      if (table == null || wrapper == null) {
-        return
-      }
-      // The wrapper holds the stripe on the left and the splitter in the centre. Laying the table across the whole
-      // wrapper drops both at once.
-      wrapper.removeAll()
-      wrapper.layout = java.awt.BorderLayout()
-      wrapper.add(table, java.awt.BorderLayout.CENTER)
-      wrapper.revalidate()
-      wrapper.repaint()
-      return
-    }
-    if (component is java.awt.Container) {
-      for (child in component.components.toList()) {
-        detachBranchPanel(child)
-      }
-    }
   }
 
   /**

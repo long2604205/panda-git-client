@@ -37,6 +37,8 @@
     <defaultToolWindowLayout id="PandaGitToolWindowLayout"
                              implementation="com.pandagit.repository.PandaGitToolWindowLayout"
                              order="first, before DefaultToolWindowLayoutPlatformExtension" />
+    <!-- Answers before the Git provider, so the branch panel of the log is never built. -->
+    <customVcsLogUiFactoryProvider implementation="com.pandagit.branch.PandaGitLogUiFactoryProvider" order="first" />
     <virtualFilePreCloseCheck implementation="com.pandagit.branch.PandaGitLogTabCloseGuard" />
     <editorTabTitleProvider implementation="com.pandagit.branch.PandaGitLogTabTitleProvider" order="first" />
     <fileIconProvider implementation="com.pandagit.branch.PandaGitLogFileIconProvider" order="first" />
