@@ -39,6 +39,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.VisibleForTesting;
 
+import static com.intellij.openapi.wm.ex.ProjectFrameCapabilitiesKt.isIndexingActivitiesSuppressedSync;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -234,6 +236,11 @@ public final class UnindexedFilesIndexer extends DumbModeTask {
   }
 
   private void doPerformInDumbMode(@NotNull ProgressIndicator indicator) {
+    // A project that suppresses indexing activities keeps no index. The task can still be queued from a VFS refresh or
+    // from a properties push, and every one of those paths must leave the index empty as well.
+    if (isIndexingActivitiesSuppressedSync(myProject)) {
+      return;
+    }
     myIndex.loadIndexes(); // make sure that indexes are loaded, because we can get here without scanning (e.g., from VFS refresh)
     if (!IndexInfrastructure.hasIndices()) {
       return;

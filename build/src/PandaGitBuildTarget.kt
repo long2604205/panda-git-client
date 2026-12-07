@@ -16,6 +16,10 @@ internal object PandaGitBuildTarget {
       useCompiledClassesFromProjectOutput = false
       buildStepsToSkip += BuildOptions.MAC_SIGN_STEP
       buildStepsToSkip += BuildOptions.WIN_SIGN_STEP
+      // A Git client opens no search over the Settings dialog, and that index is built by the `inspectopedia-generator`
+      // application, which loads the inspection and doc-authoring modules of a full IDE. This product leaves those
+      // modules out of the layout, so the generator has nothing to scan and the step would fail.
+      buildStepsToSkip += BuildOptions.SEARCHABLE_OPTIONS_INDEX_STEP
       if (OsFamily.currentOs == OsFamily.MACOS) {
         buildStepsToSkip += BuildOptions.WINDOWS_EXE_INSTALLER_STEP
       }

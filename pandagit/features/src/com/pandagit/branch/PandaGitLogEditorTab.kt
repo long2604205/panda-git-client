@@ -103,13 +103,10 @@ internal object PandaGitLogEditorTab {
    * those files belong to that work.
    */
   fun install(project: Project) {
-    // The platform usually restores the saved editor tabs before a post-startup activity runs, but the order is not
-    // guaranteed. The set below starts with the files in the frame now, and it also takes a file that appears before the
-    // log tab. A file that a user opens after the log tab is in place is not in the set, so no click on the log tab takes
-    // it away.
-    val earlierSession = java.util.Collections.synchronizedSet(
-      FileEditorManager.getInstance(project).openFiles.filterTo(HashSet()) { it !is VcsLogFile },
-    )
+    // The platform restores the saved editor tabs before a post-startup activity runs, and the startup manager waits for
+    // the text editors first. The files in the frame at this point are therefore the files of the earlier session, and
+    // the list names them. The clear closes exactly those, so a file that a user opens in this session is never touched.
+    val earlierSession = FileEditorManager.getInstance(project).openFiles.filter { it !is VcsLogFile }
     val cleared = AtomicBoolean(false)
 
     /** Closes the files of the earlier session one time, when the log tab holds the editor area. */
@@ -117,7 +114,7 @@ internal object PandaGitLogEditorTab {
       if (!cleared.compareAndSet(false, true)) {
         return
       }
-      clearFiles(project, synchronized(earlierSession) { earlierSession.toList() })
+      clearFiles(project, earlierSession)
     }
 
     val connection = project.messageBus.connect(project)
@@ -129,10 +126,6 @@ internal object PandaGitLogEditorTab {
           // The log is in place, so the frame is complete, and the files of the earlier session go. The clear waits for
           // the next event loop turn, where the tab strip has the new tab.
           ApplicationManager.getApplication().invokeLater { closeEarlierSessionOnce() }
-        }
-        else if (!cleared.get()) {
-          // The log tab has not appeared yet, so this file is part of the restore, not a file of this session.
-          earlierSession.add(file)
         }
       }
     })

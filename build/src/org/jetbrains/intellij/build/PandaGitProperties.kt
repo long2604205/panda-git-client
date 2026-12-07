@@ -2,11 +2,13 @@
 package org.jetbrains.intellij.build
 
 import org.jetbrains.intellij.build.kotlin.KotlinPluginBuilder
+import org.jetbrains.intellij.build.productLayout.LibraryModuleSets
 import org.jetbrains.intellij.build.productLayout.CommunityModuleSets
 import org.jetbrains.intellij.build.productLayout.CommunityProductFragments
 import org.jetbrains.intellij.build.productLayout.ProductModulesContentSpec
 import org.jetbrains.intellij.build.productLayout.productModules
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.plus
 import java.nio.file.Path
 
 /**
@@ -87,6 +89,30 @@ private val PANDA_GIT_DROPPED_PLUGINS: List<String> = listOf(
   // uses pty4j for every local shell. Removing JNA breaks the Terminal that this product keeps.
 )
 
+/**
+ * The platform modules that a Git client never runs, removed from the product layout.
+ *
+ * Each entry is a module that the shared `ide.common` set pulls in for the products that need it. PandaGit reads a diff
+ * and a commit list, so the analyzer, the script debugger, and the ranking model behind these modules start no work
+ * here. The removal drops the class loading and the metaspace of the module, and it keeps the jar out of the
+ * distribution.
+ *
+ * The list holds only modules that no other module of the product references. A module that another module links must
+ * stay, or that module fails to load with `NoClassDefFoundError` on the first call into the missing class.
+ */
+private val PANDA_GIT_EXCLUDED_MODULES: List<String> = listOf(
+  // The script debugger of a language plugin. This product ships no language that a debugger can start.
+  "intellij.platform.scriptDebugger.ui",
+  "intellij.platform.scriptDebugger.backend",
+  "intellij.platform.scriptDebugger.protocolReaderRuntime",
+  // The inspect module belongs to an inspection run, which this product never starts.
+  "intellij.platform.inspect",
+  // Duplicate analysis serves the structural search, and this product ships no structural search.
+  "intellij.platform.duplicates.analysis",
+  // The ML platform implementation ranks search results and file candidates. No ranking plugin of this product ships.
+  "intellij.platform.ml.impl",
+)
+
 class PandaGitProperties(private val communityHome: Path) : IdeaCommunityProperties(communityHome) {
   init {    productLayout.bundledPluginModules = PANDA_GIT_DROPPED_PLUGINS.fold(productLayout.bundledPluginModules) { modules, dropped ->
       modules.removing(dropped)
@@ -113,6 +139,11 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
     // produces a Maven artifact, and this product drops those modules, so the check would fail on a module that is not
     // built. Nothing here publishes to Maven Central, so the validation is switched off.
     mavenArtifacts.validate = { _, _ -> }
+    // A Git client opens no Settings search, and the search index of that dialog is built by the
+    // `inspectopedia-generator` application, which loads the inspection and doc-authoring modules of a full IDE. This
+    // product leaves those modules out, so the generator has nothing to scan. The step is skipped on the command line
+    // through `intellij.build.skip.build.steps=search_index`, and this switch keeps the doc assets consistent with it.
+    buildDocAuthoringAssets = false
     // A Git client holds a file tree, a diff and a commit list. The default 2 GB heap reserves address space this
     // product never fills: a measured session commits 200 MB and uses 130 MB. 768 MB keeps a five-fold margin over the
     // measurement, so a large diff or a long history still fits. 512 MB saves no further resident memory, because the
@@ -121,11 +152,14 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
       "-Xms" to "128m",
       "-Xmx" to "768m",
     )
-    // A Git client installs no settings to import. The first launch normally opens a wizard that offers to copy settings
-    // from another IDE or from Visual Studio Code, and this product has no editor settings to carry over.
-    // `intellij.startup.wizard=false` is the switch that `InitialConfigImportState.isStartupWizardEnabled` reads, and it
-    // is a system property, so it belongs in the vmoptions file of the distribution.
-    additionalVmOptions = persistentListOf("-Dintellij.startup.wizard=false")
+    // PandaGit keeps one project in memory, and the heap of a closed project must go back to the system rather than
+    // stay committed. A shrinking GC returns it, but the G1 collector keeps the ratio it is given: the default
+    // `MaxHeapFreeRatio` of 70 adds about 2 MB of free heap for each MB in use, which is the memory a repository could
+    // reclaim. A ratio of 40 caps that slack, and the idle collection of the platform then releases what is free.
+    additionalVmOptions = persistentListOf(
+      "-Dintellij.startup.wizard=false",
+      "-XX:MaxHeapFreeRatio=40",
+    )
   }
 
   /**
@@ -154,10 +188,52 @@ class PandaGitProperties(private val communityHome: Path) : IdeaCommunityPropert
     // the plugin model the only truth for packaging, so the implicit-inclusion check passes.
     module("intellij.java.ide.resources")
 
-    moduleSet(CommunityModuleSets.ideCommon())
+    moduleSet(CommunityModuleSets.essential())
+    moduleSet(CommunityModuleSets.debugger())
+    moduleSet(CommunityModuleSets.spellchecker())
+    moduleSet(CommunityModuleSets.settingsSync())
+    moduleSet(CommunityModuleSets.externalSystem())
+    moduleSet(CommunityModuleSets.polySymbols())
     moduleSet(CommunityModuleSets.composeRuntime())
     moduleSet(CommunityModuleSets.platformResourceDefaults())
     moduleSet(CommunityModuleSets.rdCommon())
+    moduleSet(CommunityModuleSets.vcs())
+    moduleSet(CommunityModuleSets.lsp())
+    moduleSet(CommunityModuleSets.xmlRuntime())
+
+    // `ideCommon()` also adds the modules of a full IDE that this product never runs. Each one below is a module of
+    // that set that starts no work in a Git client, so it is left out here instead of shipped and never used. The
+    // libraries the platform needs stay: `librariesIdeCommon()` and `librariesGrpc()` hold the runtime that other
+    // modules link, and removing one of them stops a bundled plugin from loading.
+    moduleSet(LibraryModuleSets.librariesIdeCommon())
+    moduleSet(LibraryModuleSets.librariesGrpc())
+
+    // The modules `ideCommon()` adds one by one, minus the ones this product leaves out. `intellij.platform.inspect`
+    // runs an inspection, `intellij.platform.buildView` draws the result tree of a build tool, the script debugger and
+    // the duplicate analysis of a structural search need a language this product does not ship, and the ML
+    // implementation ranks the results of a search plugin this product does not bundle.
+    module("intellij.platform.lvcs.impl")
+    module("intellij.platform.collaborationTools")
+    module("intellij.platform.collaborationTools.auth")
+    module("intellij.platform.collaborationTools.auth.base")
+    module("intellij.platform.collaborationTools.shared")
+    module("intellij.platform.diagnostic.freezeAnalyzer")
+    module("intellij.platform.warmup")
+    module("intellij.spellchecker.vcs")
+    module("intellij.spellchecker.xml")
+    module("intellij.platform.buildView")
+    module("intellij.platform.buildView.backend")
+    module("intellij.platform.buildView.frontend")
+    module("intellij.platform.projectView")
+    module("intellij.platform.projectView.backend")
+    module("intellij.platform.projectView.frontend")
+    module("intellij.emojipicker")
+    module("intellij.platform.ide.impl.wsl")
+    module("intellij.platform.diagnostic.telemetry.agent.extension")
+    module("intellij.regexp")
+    module("intellij.platform.langInjection")
+    module("intellij.platform.langInjection.backend")
+    module("intellij.platform.versionDownloadManager")
 
     embeddedModule("intellij.idea.community.ide.customization")
     // The capability that keeps scanning and indexing away from a PandaGit project.

@@ -14,6 +14,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.util.Alarm
 import com.intellij.vcs.console.VcsConsoleTabService
+import com.pandagit.PandaGitSingleProject
 import com.pandagit.branch.PandaGitConsoleOnlyActivity
 import com.pandagit.branch.PandaGitLogEditorTab
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,11 @@ import kotlinx.coroutines.withContext
  */
 internal class PandaGitRepositoryStartupActivity : ProjectActivity {
   override suspend fun execute(project: Project) {
+    // A Git client reads one repository. The projects that are open beside this one are closed here, so the process
+    // keeps the memory of the repository in front alone. A platform open usually closes the previous project itself; this
+    // call covers the paths that leave a second window behind.
+    PandaGitSingleProject.closeOtherProjects(project)
+
     withContext(Dispatchers.EDT) {
       if (project.isDisposed) {
         return@withContext
